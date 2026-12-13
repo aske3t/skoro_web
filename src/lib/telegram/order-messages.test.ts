@@ -7,13 +7,18 @@ const api = {
 vi.mock("./bot-api.ts", () => ({ botApi: vi.fn(() => api) }));
 
 import type { PlacedOrder } from "../orders/place-order";
+import type { OrderView } from "../orders/status";
 import { botApi } from "./bot-api.ts";
 import { parseOrderCallback } from "./order-callback";
 import {
+  buildOrderCard,
   buildOrderKeyboard,
+  clientMessageState,
   formatOrderCard,
+  orderStatusNotes,
   sendOrderCard,
   sendOrderReceived,
+  sendOrderStatus,
   sendTariffAlert,
 } from "./order-messages";
 
@@ -65,11 +70,81 @@ describe("formatOrderCard", () => {
 });
 
 describe("buildOrderKeyboard", () => {
+  const actionsOf = (keyboard: ReturnType<typeof buildOrderKeyboard>) =>
+    keyboard.inline_keyboard.flat().map((button) => parseOrderCallback(button.callback_data)?.action);
+
   it("offers accept and decline for this order", () => {
     const [[accept, decline]] = buildOrderKeyboard(ORDER_ID).inline_keyboard;
     expect(accept.text).toBe("✅ Принять");
     expect(parseOrderCallback(accept.callback_data)).toEqual({ action: "accept", orderId: ORDER_ID });
     expect(parseOrderCallback(decline.callback_data)).toEqual({ action: "decline", orderId: ORDER_ID });
+  });
+
+  it("follows the status", () => {
+    expect(actionsOf(buildOrderKeyboard(ORDER_ID, "in_progress"))).toEqual(["deliver", "cancel"]);
+    expect(buildOrderKeyboard(ORDER_ID, "delivered").inline_keyboard).toEqual([]);
+    expect(buildOrderKeyboard(ORDER_ID, "cancelled").inline_keyboard).toEqual([]);
+  });
+
+  it("adds the retry on its own row", () => {
+    expect(buildOrderKeyboard(ORDER_ID, "in_progress", true).inline_keyboard.map((row) => row.length)).toEqual([2, 1]);
+    expect(actionsOf(buildOrderKeyboard(ORDER_ID, "delivered", true))).toEqual(["notify"]);
+  });
+});
+
+describe("card after a button press", () => {
+  const VIEW: OrderView = {
+    ...ORDER,
+    status: "in_progress",
+    acceptedAt: "2026-11-05T13:05:00Z",
+    deliveredAt: null,
+    cancelledAt: null,
+    handledByName: "Админ <1>",
+    contactTelegramId: 42,
+    contactEmail: null,
+  };
+  const SENT = [{ event: "accepted", channel: "telegram", sentAt: "2026-11-05T13:05:01Z", lastError: null }];
+
+  it("names who acted last and when each step happened", () => {
+    expect(orderStatusNotes(VIEW)).toEqual(["✅ Принят: <b>Админ &lt;1&gt;</b> · 05.11.2026, 14:05"]);
+    expect(
+      orderStatusNotes({ ...VIEW, status: "delivered", deliveredAt: "2026-11-05T15:00:00Z", handledByName: "Борис" }),
+    ).toEqual(["✅ Принят · 05.11.2026, 14:05", "📦 Доставлен: <b>Борис</b> · 05.11.2026, 16:00"]);
+  });
+
+  it("tells a decline from a cancellation", () => {
+    const cancelled = { ...VIEW, status: "cancelled" as const, cancelledAt: "2026-11-05T15:00:00Z" };
+    expect(orderStatusNotes({ ...cancelled, acceptedAt: null }).at(-1)).toMatch(/^❌ Отклонён/);
+    expect(orderStatusNotes(cancelled).at(-1)).toMatch(/^🚫 Отменён/);
+  });
+
+  it("says whether the client got the message", () => {
+    expect(clientMessageState({ ...VIEW, status: "new" }, [])).toBe("none");
+    expect(clientMessageState(VIEW, SENT)).toBe("sent");
+    expect(clientMessageState(VIEW, [{ ...SENT[0], sentAt: null, lastError: "403" }])).toBe("pending");
+    expect(clientMessageState(VIEW, [])).toBe("pending");
+    expect(clientMessageState({ ...VIEW, contactTelegramId: null }, [])).toBe("not_linked");
+    // Сообщение о прошлом статусе не считается: важно, знает ли клиент о текущем.
+    expect(clientMessageState({ ...VIEW, status: "delivered" }, SENT)).toBe("pending");
+  });
+
+  it("builds the text and buttons together", () => {
+    const sent = buildOrderCard(VIEW, SENT);
+    expect(sent.text).toContain("💬 Клиенту сообщено в Telegram");
+    expect(sent.keyboard.inline_keyboard).toHaveLength(1);
+
+    const pending = buildOrderCard(VIEW, []);
+    expect(pending.text).toContain("⚠️ Сообщение клиенту в Telegram не доставлено");
+    expect(pending.keyboard.inline_keyboard).toHaveLength(2);
+
+    const unlinked = buildOrderCard({ ...VIEW, contactTelegramId: null }, []);
+    expect(unlinked.text).toContain("💬 Клиент не подключён к боту");
+    expect(unlinked.keyboard.inline_keyboard).toHaveLength(1);
+  });
+
+  it("keeps a new card without notes", () => {
+    const card = buildOrderCard({ ...VIEW, status: "new", acceptedAt: null }, []);
+    expect(card.text).toBe(formatOrderCard(ORDER));
   });
 });
 
@@ -110,6 +185,21 @@ describe("client and admin messages", () => {
     await sendOrderReceived(42, 12);
     expect(botApi).toHaveBeenCalledWith("client");
     expect(api.sendMessage).toHaveBeenCalledWith(42, "Заказ №12 получен, ждёт подтверждения");
+  });
+
+  it.each([
+    ["accepted", "Заказ №12 принят в работу."],
+    ["delivered", "Заказ №12 доставлен. Спасибо, что выбрали Skoro!"],
+    ["cancelled", "Заказ №12 отменён. Если это ошибка, позвоните нам: +420 795 402 571"],
+  ] as const)("tells the client %s from the client bot", async (event, text) => {
+    await sendOrderStatus(42, event, 12);
+    expect(botApi).toHaveBeenCalledWith("client");
+    expect(api.sendMessage).toHaveBeenCalledWith(42, text);
+  });
+
+  it("passes a send failure on, so it can be recorded", async () => {
+    api.sendMessage.mockRejectedValueOnce(new Error("403: Forbidden: bot was blocked by the user"));
+    await expect(sendOrderStatus(42, "accepted", 12)).rejects.toThrow("blocked");
   });
 
   it("alerts the group about a broken tariff from the service bot", async () => {

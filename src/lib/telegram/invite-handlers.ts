@@ -1,4 +1,5 @@
-import { InlineKeyboard, type Bot, type Context } from "grammy";
+import { InlineKeyboard, type Bot } from "grammy";
+import { answerCallback } from "./callback-answer.ts";
 import type { CreateInviteResult, InviteContact, UnlinkResult } from "./contacts.ts";
 import { buildInviteLink } from "./invite.ts";
 import { buildInviteCallback, parseInviteCallback } from "./invite-callback.ts";
@@ -39,14 +40,7 @@ function contactsKeyboard(contacts: InviteContact[]): InlineKeyboard {
   return keyboard;
 }
 
-/** Ответ на нажатие; устаревшее нажатие Telegram отклоняет, это не повод прерывать обработку. */
-async function answer(ctx: Context, text: string, alert = false): Promise<void> {
-  try {
-    await ctx.answerCallbackQuery({ text, show_alert: alert });
-  } catch (error) {
-    console.warn("[telegram] answerCallbackQuery failed:", error instanceof Error ? error.message : error);
-  }
-}
+const answer = answerCallback;
 
 /**
  * `/invite` служебного бота (ADR-0006 §5): только админы и только в личке, иначе ссылка

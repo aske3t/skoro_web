@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildOrderCallback, ORDER_ACTIONS, parseOrderCallback } from "./order-callback";
+import { buildOrderCallback, ORDER_CALLBACK_ACTIONS, parseOrderCallback } from "./order-callback";
 
 const ID = "33333333-3333-4333-8333-333333333333";
 
 describe("order callback data", () => {
-  it.each(ORDER_ACTIONS)("round-trips %s and fits 64 bytes", (action) => {
+  it("has the four transitions and the retry", () => {
+    expect(ORDER_CALLBACK_ACTIONS).toEqual(["accept", "decline", "deliver", "cancel", "notify"]);
+  });
+
+  it.each(ORDER_CALLBACK_ACTIONS)("round-trips %s and fits 64 bytes", (action) => {
     const data = buildOrderCallback(action, ID);
     expect(parseOrderCallback(data)).toEqual({ action, orderId: ID });
     expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);

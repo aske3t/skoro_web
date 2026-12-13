@@ -19,6 +19,8 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "Отменён",
 };
 
+const orderNumber = (number: number | null) => (number !== null ? ` №${number}` : "");
+
 export const MENU = {
   howToConnect: "Как подключиться",
   contactGuest: "Связаться",
@@ -37,8 +39,14 @@ export const TEXT = {
   greeting: (clientName: string) => `Здравствуйте, ${clientName}`,
   comingSoon: "Появится на следующем шаге.",
   noOrders: "Заказов пока нет. Нажмите «🆕 Новый заказ».",
-  orderReceived: (number: number | null) =>
-    `Заказ${number !== null ? ` №${number}` : ""} получен, ждёт подтверждения`,
+  orderReceived: (number: number | null) => `Заказ${orderNumber(number)} получен, ждёт подтверждения`,
+  // Статусы заказа клиенту (ADR-0006 §7). Отклонение и отмена — одно сообщение.
+  orderStatus: {
+    accepted: (number: number | null) => `Заказ${orderNumber(number)} принят в работу.`,
+    delivered: (number: number | null) => `Заказ${orderNumber(number)} доставлен. Спасибо, что выбрали Skoro!`,
+    cancelled: (number: number | null) =>
+      `Заказ${orderNumber(number)} отменён. Если это ошибка, позвоните нам: ${SUPPORT_PHONE}`,
+  },
   newOrder: "Выберите услугу — форма заказа откроется прямо в Telegram.",
   noOptions: `Для вас пока не подключено ни одной услуги. Свяжитесь с менеджером: ${SUPPORT_PHONE}`,
   notConnected: "Сначала подключитесь по ссылке-приглашению от менеджера.",
