@@ -4,9 +4,11 @@ import { Bot } from "grammy";
 import { listClientOptions } from "../../orders/options.ts";
 import { listRecentOrders } from "../../orders/queries.ts";
 import { createAdminClient } from "../../supabase/admin.ts";
+import { TELEGRAM_CLIENT_OPTIONS } from "../api-config.ts";
 import { buildAppUrl } from "../app-url.ts";
 import { botApi } from "../bot-api.ts";
 import { findClientContact, logoutContact, redeemInvite } from "../contacts.ts";
+import { telegramErrorText } from "../telegram-errors.ts";
 import { registerUserTracking, touchTelegramUser } from "../telegram-users.ts";
 import { registerClientCommands, type LinkedNotice } from "./commands.ts";
 
@@ -32,7 +34,7 @@ export function createClientBot(): Bot {
     throw new Error("TELEGRAM_CLIENT_BOT_TOKEN is not set");
   }
 
-  const bot = new Bot(token);
+  const bot = new Bot(token, { client: TELEGRAM_CLIENT_OPTIONS });
   registerUserTracking(bot, (user) => touchTelegramUser(createAdminClient(), user));
   registerClientCommands(bot, {
     findContact: (telegramUserId) => findClientContact(createAdminClient(), telegramUserId),
@@ -50,11 +52,7 @@ export function createClientBot(): Bot {
 
   // Без обработчика grammY при ошибке в хендлере останавливает polling, и бот «молчит».
   bot.catch((err) => {
-    const error = err.error;
-    console.error(
-      `[telegram:client] update ${err.ctx.update.update_id} failed:`,
-      error instanceof Error ? error.message : error,
-    );
+    console.error(`[telegram:client] update ${err.ctx.update.update_id} failed:`, telegramErrorText(err.error));
   });
   return bot;
 }
