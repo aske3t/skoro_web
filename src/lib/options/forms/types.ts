@@ -35,4 +35,6 @@ export type FormKind<V> = {
   orderColumns(values: V, context: { pickupAddress: string | null }): OrderColumns;
   /** Снимок формы для `orders.form_data`. */
   snapshot(values: V): Json;
+  /** Значения из снимка — чтобы пересобрать карточку заказа; `null`, если снимок не читается. */
+  fromSnapshot(snapshot: Json | null): V | null;
 };

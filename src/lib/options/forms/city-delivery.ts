@@ -75,6 +75,20 @@ const schema = z
     };
   });
 
+// Снимок из `orders.form_data`: те же значения, время — строкой ISO. Лишние поля
+// (точка, слот, оплата — их дописывает заказ) не мешают.
+const snapshotSchema = z
+  .object({
+    pickupLocationId: z.string().nullable(),
+    pickupAddress: z.string().nullable(),
+    deliveryAddress: z.string(),
+    recipientName: z.string().nullable(),
+    recipientPhone: z.string().nullable(),
+    deliveryAt: z.iso.datetime().nullable(),
+    comment: z.string().nullable(),
+  })
+  .transform((s): CityDeliveryValues => ({ ...s, deliveryAt: s.deliveryAt ? new Date(s.deliveryAt) : null }));
+
 export const cityDelivery: FormKind<CityDeliveryValues> = {
   fields: CITY_DELIVERY_FIELDS,
   schema,
@@ -130,5 +144,10 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
 
   snapshot(values) {
     return { ...values, deliveryAt: values.deliveryAt?.toISOString() ?? null };
+  },
+
+  fromSnapshot(snapshot) {
+    const parsed = snapshotSchema.safeParse(snapshot);
+    return parsed.success ? parsed.data : null;
   },
 };

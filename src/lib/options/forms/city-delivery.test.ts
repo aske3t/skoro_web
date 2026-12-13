@@ -187,6 +187,38 @@ describe("city_delivery order helpers", () => {
   });
 });
 
+describe("city_delivery snapshot", () => {
+  it("round-trips the values, the time included", () => {
+    const values = valuesOf({
+      pickupLocationId: LOCATION,
+      deliveryAddress: "Brno",
+      recipientName: "Иван",
+      deliveryMode: "at",
+      deliveryAt: "2026-07-15T12:00",
+      comment: "Этаж 3",
+    });
+    const stored = JSON.parse(JSON.stringify(cityDelivery.snapshot(values)));
+    expect(cityDelivery.fromSnapshot(stored)).toEqual(values);
+  });
+
+  it("ignores the fields the order adds to the snapshot", () => {
+    const stored = {
+      ...JSON.parse(JSON.stringify(cityDelivery.snapshot(valuesOf(BASE)))),
+      pickupLocation: null,
+      slot: { slug: "express", label: "Экспресс" },
+      paymentMethod: "invoice",
+    };
+    expect(cityDelivery.fromSnapshot(stored)).toEqual(valuesOf(BASE));
+  });
+
+  it.each([null, "text", {}, { deliveryAddress: "Brno" }, { ...BASE, deliveryAt: "soon" }])(
+    "returns null for a snapshot it cannot read: %j",
+    (snapshot) => {
+      expect(cityDelivery.fromSnapshot(snapshot)).toBeNull();
+    },
+  );
+});
+
 describe("city_delivery defaults", () => {
   it("accepts a fixed pickup point", () => {
     expect(cityDelivery.defaultsSchema.safeParse({ pickupLocationId: LOCATION }).success).toBe(true);

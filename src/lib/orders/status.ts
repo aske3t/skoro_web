@@ -1,0 +1,174 @@
+import { z } from "zod";
+import type { Database, Json } from "@/types/database";
+import { getFormKind, type FormSummaryLine } from "../options/forms/index.ts";
+import type { AdminClient } from "../supabase/admin.ts";
+import type { PlacedOrder } from "./place-order.ts";
+
+// Статусы заказа и переходы (ADR-0005 §4). Значения order_status не меняются; каждый переход —
+// условный update «из ожидаемого статуса», поэтому повтор нажатия или гонка двух админов дают
+// «уже обработан», а не двойной переход. Здесь нет ничего о Telegram: кабинет вызовет то же.
+
+export type OrderStatus = Database["public"]["Enums"]["order_status"];
+
+export const ORDER_ACTIONS = ["accept", "decline", "deliver", "cancel"] as const;
+export type OrderAction = (typeof ORDER_ACTIONS)[number];
+
+/** Событие для клиента: отклонение и отмена — одно событие «отменён». */
+export type OrderEvent = "accepted" | "delivered" | "cancelled";
+
+const TRANSITIONS: Record<OrderAction, { from: OrderStatus; to: OrderStatus; event: OrderEvent }> = {
+  accept: { from: "new", to: "in_progress", event: "accepted" },
+  decline: { from: "new", to: "cancelled", event: "cancelled" },
+  deliver: { from: "in_progress", to: "delivered", event: "delivered" },
+  cancel: { from: "in_progress", to: "cancelled", event: "cancelled" },
+};
+
+export function eventOfAction(action: OrderAction): OrderEvent {
+  return TRANSITIONS[action].event;
+}
+
+/** Событие, о котором клиенту сообщают в текущем статусе; у нового заказа его нет. */
+export function eventOfStatus(status: OrderStatus): OrderEvent | null {
+  switch (status) {
+    case "in_progress":
+      return "accepted";
+    case "delivered":
+      return "delivered";
+    case "cancelled":
+      return "cancelled";
+    case "new":
+      return null;
+  }
+}
+
+export type OrderActor = { telegramId: number; name: string };
+
+export type OrderActionResult =
+  | { code: "ok" }
+  | { code: "already_handled"; status: OrderStatus; handledByName: string | null }
+  | { code: "not_found" }
+  | { code: "error" };
+
+/** Переход статуса от имени админа. Кто и когда — в колонках ADR-0005 §4. */
+export async function applyOrderAction(
+  db: AdminClient,
+  input: { orderId: string; action: OrderAction; actor: OrderActor; now: Date },
+): Promise<OrderActionResult> {
+  const { from, to } = TRANSITIONS[input.action];
+  const at = input.now.toISOString();
+  const handled = { handled_by_tg_id: input.actor.telegramId, handled_by_name: input.actor.name };
+  const stamps =
+    to === "in_progress"
+      ? { accepted_at: at }
+      : to === "delivered"
+        ? { delivered_at: at }
+        : { cancelled_at: at, cancelled_by: "admin" };
+
+  const updated = await db
+    .from("orders")
+    .update({ status: to, ...handled, ...stamps })
+    .eq("id", input.orderId)
+    .eq("status", from)
+    .select("id")
+    .maybeSingle();
+  if (updated.error) {
+    console.error("[orders] status update failed:", updated.error.message);
+    return { code: "error" };
+  }
+  if (updated.data) return { code: "ok" };
+
+  const current = await db.from("orders").select("status, handled_by_name").eq("id", input.orderId).maybeSingle();
+  if (current.error) {
+    console.error("[orders] status read failed:", current.error.message);
+    return { code: "error" };
+  }
+  if (!current.data) return { code: "not_found" };
+  return { code: "already_handled", status: current.data.status, handledByName: current.data.handled_by_name };
+}
+
+/** Заказ для карточки и уведомлений: собран из БД, поэтому одинаков при первом нажатии и повторе. */
+export type OrderView = PlacedOrder & {
+  status: OrderStatus;
+  acceptedAt: string | null;
+  deliveredAt: string | null;
+  cancelledAt: string | null;
+  handledByName: string | null;
+  contactTelegramId: number | null;
+  contactEmail: string | null;
+};
+
+const VIEW_COLUMNS =
+  "id, number, status, price, form_data, from_address, to_address, accepted_at, delivered_at, cancelled_at, " +
+  "handled_by_name, clients(name), client_contacts(name, phone, email, telegram_user_id), " +
+  "client_options(custom_name, service_options(name, form_kind))";
+
+type ViewRow = {
+  id: string;
+  number: number | null;
+  status: OrderStatus;
+  price: number | null;
+  form_data: Json | null;
+  from_address: string | null;
+  to_address: string | null;
+  accepted_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  handled_by_name: string | null;
+  clients: { name: string } | null;
+  client_contacts: { name: string; phone: string | null; email: string | null; telegram_user_id: number | null } | null;
+  client_options: { custom_name: string | null; service_options: { name: string; form_kind: string } | null } | null;
+};
+
+// Поля снимка, которые заказ дописывает к форме (place-order.ts). Битые — не повод терять карточку.
+const snapshotExtras = z.object({
+  pickupLocation: z.object({ name: z.string(), address: z.string() }).nullable().catch(null),
+  slot: z.object({ label: z.string() }).nullable().catch(null),
+  paymentMethod: z.string().nullable().catch(null),
+});
+
+/** Сводка из снимка формы; если вид формы неизвестен или снимок не читается — из колонок заказа. */
+function summaryOf(row: ViewRow, formKind: string | undefined, pickupLocationName: string | null): FormSummaryLine[] {
+  const form = formKind ? getFormKind(formKind) : null;
+  const values = form?.fromSnapshot(row.form_data);
+  if (form && values !== null && values !== undefined) return form.summarize(values, { pickupLocationName });
+  return [
+    { field: "pickup", label: "Откуда", value: row.from_address ?? "—" },
+    { field: "deliveryAddress", label: "Куда", value: row.to_address ?? "—" },
+  ];
+}
+
+export async function loadOrderView(db: AdminClient, orderId: string): Promise<OrderView | null> {
+  const { data, error } = await db.from("orders").select(VIEW_COLUMNS).eq("id", orderId).returns<ViewRow[]>().maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+
+  const extras = snapshotExtras.safeParse(data.form_data ?? {});
+  const { pickupLocation, slot, paymentMethod } = extras.success
+    ? extras.data
+    : { pickupLocation: null, slot: null, paymentMethod: null };
+  const option = data.client_options;
+
+  return {
+    id: data.id,
+    number: data.number,
+    optionName: option?.custom_name ?? option?.service_options?.name ?? "Заказ",
+    clientName: data.clients?.name ?? "—",
+    contactName: data.client_contacts?.name ?? "—",
+    contactPhone: data.client_contacts?.phone ?? null,
+    summary: summaryOf(
+      data,
+      option?.service_options?.form_kind,
+      pickupLocation ? `${pickupLocation.name}, ${pickupLocation.address}` : null,
+    ),
+    slotLabel: slot?.label ?? "—",
+    total: data.price ?? 0,
+    paymentMethod: paymentMethod ?? "—",
+    status: data.status,
+    acceptedAt: data.accepted_at,
+    deliveredAt: data.delivered_at,
+    cancelledAt: data.cancelled_at,
+    handledByName: data.handled_by_name,
+    contactTelegramId: data.client_contacts?.telegram_user_id ?? null,
+    contactEmail: data.client_contacts?.email ?? null,
+  };
+}
