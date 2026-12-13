@@ -8,6 +8,7 @@ import { eventOfStatus, type OrderEvent, type OrderStatus, type OrderView } from
 import { botApi } from "./bot-api.ts";
 import { TEXT as CLIENT_TEXT } from "./client/texts.ts";
 import { buildOrderCallback, type OrderCallbackAction } from "./order-callback.ts";
+import { retryOnNetworkError, telegramErrorText } from "./telegram-errors.ts";
 
 // Сообщения о заказе: карточка в группу «Заявки» шлёт и обрабатывает служебный бот,
 // клиенту пишет клиентский (ADR-0006 §4, §6, §7).
@@ -134,11 +135,14 @@ export async function sendOrderCard(
 ): Promise<{ chatId: number; messageId: number }> {
   const chatId = groupChatId();
   const api = botApi("service");
-  const message = await api.sendMessage(chatId, formatOrderCard(order), {
-    parse_mode: "HTML",
-    link_preview_options: { is_disabled: true },
-    reply_markup: buildOrderKeyboard(order.id),
-  });
+  // Без карточки заказ в группе не виден, а переотправить её нечем: при сетевом сбое — один повтор.
+  const message = await retryOnNetworkError(() =>
+    api.sendMessage(chatId, formatOrderCard(order), {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+      reply_markup: buildOrderKeyboard(order.id),
+    }),
+  );
 
   if (photo) {
     try {
@@ -146,7 +150,7 @@ export async function sendOrderCard(
         reply_parameters: { message_id: message.message_id },
       });
     } catch (error) {
-      console.error("[telegram] order photo failed:", error instanceof Error ? error.message : error);
+      console.error("[telegram] order photo failed:", telegramErrorText(error));
     }
   }
   return { chatId: message.chat.id, messageId: message.message_id };

@@ -1,4 +1,5 @@
 import type { Context } from "grammy";
+import { telegramErrorText } from "./telegram-errors.ts";
 
 /**
  * Ответ на нажатие кнопки. Ошибку не пробрасываем: Telegram отклоняет ответ на устаревшее нажатие
@@ -8,6 +9,6 @@ export async function answerCallback(ctx: Context, text: string, alert = false):
   try {
     await ctx.answerCallbackQuery({ text, show_alert: alert });
   } catch (error) {
-    console.warn("[telegram] answerCallbackQuery failed:", error instanceof Error ? error.message : error);
+    console.warn("[telegram] answerCallbackQuery failed:", telegramErrorText(error));
   }
 }

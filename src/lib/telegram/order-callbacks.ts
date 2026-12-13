@@ -15,6 +15,7 @@ import { parseOrderCallback } from "./order-callback.ts";
 import { buildOrderCard } from "./order-messages.ts";
 import type { ClientNotifyResult } from "./order-notify.ts";
 import { isAdminFromEnv } from "./permissions.ts";
+import { telegramErrorText } from "./telegram-errors.ts";
 
 export type OrderCallbackDeps = {
   apply: (orderId: string, action: OrderAction, actor: OrderActor) => Promise<OrderActionResult>;
@@ -65,7 +66,7 @@ export function registerOrderCallbacks(bot: Bot, deps: OrderCallbackDeps): void 
       });
     } catch (error) {
       // Статус уже сохранён; сбой правки карточки (в т.ч. «message is not modified») не ломает обработку.
-      console.error("[telegram] order card edit failed:", error instanceof Error ? error.message : error);
+      console.error("[telegram] order card edit failed:", telegramErrorText(error));
     }
   }
 
@@ -109,7 +110,7 @@ export function registerOrderCallbacks(bot: Bot, deps: OrderCallbackDeps): void 
           return answerCallback(ctx, TEXT.error, true);
       }
     } catch (error) {
-      console.error("[telegram] order callback failed:", error instanceof Error ? error.message : error);
+      console.error("[telegram] order callback failed:", telegramErrorText(error));
       await answerCallback(ctx, TEXT.error, true);
     }
   });

@@ -12,6 +12,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveClientContact } from "@/lib/telegram/contacts";
 import { verifyInitData } from "@/lib/telegram/init-data";
 import { sendOrderCard, sendOrderReceived, sendTariffAlert } from "@/lib/telegram/order-messages";
+import { telegramErrorText } from "@/lib/telegram/telegram-errors";
 
 export type MiniAppErrorCode =
   | "unauthorized"
@@ -44,7 +45,7 @@ type Authorized =
   | { ok: false; code: MiniAppErrorCode };
 
 const log = (what: string) => (error: unknown) =>
-  console.error(`[tg] ${what}:`, error instanceof Error ? error.message : error);
+  console.error(`[tg] ${what}:`, telegramErrorText(error));
 
 /**
  * Кто открыл Mini App (ADR-0006 §4): подпись `initData` токеном клиентского бота, свежесть,

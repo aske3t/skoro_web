@@ -4,6 +4,7 @@ import type { RecentOrder } from "../../orders/queries.ts";
 import type { ClientContact, RedeemResult } from "../contacts.ts";
 import { parseInviteStart } from "../invite.ts";
 import { clientKeyboard, formatProfile, formatRecentOrders, guestKeyboard, MENU, TEXT } from "./texts.ts";
+import { telegramErrorText } from "../telegram-errors.ts";
 
 const INVITE_PREFIX = "inv_";
 
@@ -31,7 +32,7 @@ async function safely(ctx: Context, handler: () => Promise<unknown>): Promise<vo
   try {
     await handler();
   } catch (error) {
-    console.error("[telegram:client] handler failed:", error instanceof Error ? error.message : error);
+    console.error("[telegram:client] handler failed:", telegramErrorText(error));
     await ctx.reply(TEXT.unavailable);
   }
 }
@@ -71,7 +72,7 @@ export function registerClientCommands(bot: Bot, deps: ClientDeps): void {
         telegramUserId: from.id,
       });
     } catch (error) {
-      console.error("[telegram:client] linked notice failed:", error instanceof Error ? error.message : error);
+      console.error("[telegram:client] linked notice failed:", telegramErrorText(error));
     }
   }
 

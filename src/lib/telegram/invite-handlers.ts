@@ -4,6 +4,7 @@ import type { CreateInviteResult, InviteContact, UnlinkResult } from "./contacts
 import { buildInviteLink } from "./invite.ts";
 import { buildInviteCallback, parseInviteCallback } from "./invite-callback.ts";
 import { isAdminFromEnv } from "./permissions.ts";
+import { telegramErrorText } from "./telegram-errors.ts";
 
 export type InviteDeps = {
   listContacts: () => Promise<InviteContact[]>;
@@ -56,7 +57,7 @@ export function registerInviteHandlers(bot: Bot, deps: InviteDeps): void {
     try {
       contacts = await deps.listContacts();
     } catch (error) {
-      console.error("[telegram] invite contacts failed:", error instanceof Error ? error.message : error);
+      console.error("[telegram] invite contacts failed:", telegramErrorText(error));
       await ctx.reply(TEXT.error);
       return;
     }
@@ -97,7 +98,7 @@ export function registerInviteHandlers(bot: Bot, deps: InviteDeps): void {
       await ctx.editMessageReplyMarkup({ reply_markup: contactsKeyboard(await deps.listContacts()) });
     } catch (error) {
       // Контакт уже отвязан; сбой обновления кнопок (в т.ч. «message is not modified») не страшен.
-      console.warn("[telegram] invite keyboard refresh failed:", error instanceof Error ? error.message : error);
+      console.warn("[telegram] invite keyboard refresh failed:", telegramErrorText(error));
     }
   });
 }

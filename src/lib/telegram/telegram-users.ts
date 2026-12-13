@@ -1,5 +1,6 @@
 import type { Bot } from "grammy";
 import type { AdminClient } from "../supabase/admin.ts";
+import { telegramErrorText } from "./telegram-errors.ts";
 
 export type TelegramUserInfo = {
   id: number;
@@ -26,7 +27,7 @@ export function registerUserTracking(bot: Bot, touch: (user: TelegramUserInfo) =
       try {
         await touch(ctx.from);
       } catch (error) {
-        console.warn("[telegram] telegram_users update failed:", error instanceof Error ? error.message : error);
+        console.warn("[telegram] telegram_users update failed:", telegramErrorText(error));
       }
     }
     await next();

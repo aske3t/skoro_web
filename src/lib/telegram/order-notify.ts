@@ -2,6 +2,7 @@ import { deliverOnce, type DeliveryResult } from "../notifications/deliver.ts";
 import type { OrderEvent, OrderView } from "../orders/status.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { sendOrderStatus } from "./order-messages.ts";
+import { telegramErrorText } from "./telegram-errors.ts";
 
 export type ClientNotifyResult = DeliveryResult | "not_linked";
 
@@ -26,7 +27,7 @@ export async function notifyClientAboutOrder(
       () => sendOrderStatus(telegramId, event, order.number),
     );
   } catch (error) {
-    console.error(`[telegram] order ${order.id} ${event} notification failed:`, error instanceof Error ? error.message : error);
+    console.error(`[telegram] order ${order.id} ${event} notification failed:`, telegramErrorText(error));
     return "failed";
   }
 }

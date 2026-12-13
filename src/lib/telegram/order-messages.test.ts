@@ -1,3 +1,4 @@
+import { HttpError } from "grammy";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = {
@@ -172,6 +173,14 @@ describe("sendOrderCard", () => {
       sendOrderCard(ORDER, { bytes: new Uint8Array([0xff, 0xd8, 0xff]), type: "image/jpeg" }),
     ).resolves.toEqual({ chatId: -100, messageId: 55 });
     error.mockRestore();
+  });
+
+  it("retries the card once after a network error", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    api.sendMessage.mockRejectedValueOnce(new HttpError("Network request for 'sendMessage' failed!", new Error("socket hang up")));
+    expect(await sendOrderCard(ORDER)).toEqual({ chatId: -100, messageId: 55 });
+    expect(api.sendMessage).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 
   it("fails without a group to post to", async () => {
