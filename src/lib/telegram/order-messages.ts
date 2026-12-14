@@ -32,7 +32,7 @@ export const ORDER_BUTTON_TEXT = {
   decline: "❌ Отклонить",
   deliver: "📦 Доставлен",
   cancel: "🚫 Отменить",
-  notify: "🔁 Повторить сообщение клиенту",
+  notify: "🔁 Повторить уведомление клиенту",
 } as const satisfies Record<OrderCallbackAction, string>;
 
 // Кнопки по статусу: новый — принять или отклонить, принятый — доставлен или отменить.
@@ -93,32 +93,50 @@ export function orderStatusNotes(order: OrderView): string[] {
   return notes;
 }
 
-export type ClientMessageState = "sent" | "pending" | "not_linked" | "none";
+export type ChannelState = "sent" | "pending" | "skipped";
+export type ClientDeliveryState = { telegram: ChannelState; email: ChannelState } | null;
 
-/** Дошло ли до клиента сообщение о текущем статусе. `pending` — не ушло, нужна кнопка повтора. */
-export function clientMessageState(order: OrderView, notifications: NotificationState[]): ClientMessageState {
+/**
+ * Дошло ли до клиента уведомление о текущем статусе — по каждому каналу. `pending` — не ушло,
+ * нужна кнопка повтора; `skipped` — канала у контакта нет. `null` — у нового заказа сообщать нечего.
+ * Уведомление о прошлом статусе не считается: важно, знает ли клиент о текущем.
+ */
+export function clientDeliveryState(order: OrderView, notifications: NotificationState[]): ClientDeliveryState {
   const event = eventOfStatus(order.status);
-  if (!event) return "none";
-  const row = notifications.find((n) => n.event === event && n.channel === "telegram");
-  if (row?.sentAt) return "sent";
-  if (order.contactTelegramId === null) return "not_linked";
-  return "pending";
+  if (!event) return null;
+  const state = (channel: "telegram" | "email", available: boolean): ChannelState => {
+    const row = notifications.find((n) => n.event === event && n.channel === channel);
+    if (row?.sentAt) return "sent";
+    return available ? "pending" : "skipped";
+  };
+  return {
+    telegram: state("telegram", order.contactTelegramId !== null),
+    email: state("email", Boolean(order.contactEmail?.trim())),
+  };
 }
 
-const CLIENT_MESSAGE_NOTE: Record<Exclude<ClientMessageState, "none">, string> = {
-  sent: "💬 Клиенту сообщено в Telegram",
-  pending: "⚠️ Сообщение клиенту в Telegram не доставлено",
-  not_linked: "💬 Клиент не подключён к боту, сообщение не отправлено",
+const CHANNEL_NOTE: Record<"telegram" | "email", Record<ChannelState, string>> = {
+  telegram: {
+    sent: "💬 Клиенту сообщено в Telegram",
+    pending: "⚠️ Сообщение клиенту в Telegram не доставлено",
+    skipped: "💬 Клиент не подключён к боту, сообщение не отправлено",
+  },
+  email: {
+    sent: "📧 Клиенту отправлено письмо",
+    pending: "⚠️ Письмо клиенту не отправлено",
+    skipped: "📧 У контакта нет email, письмо не отправлено",
+  },
 };
 
 /** Карточка заказа после нажатия: собирается из БД, кнопки — по статусу. */
 export function buildOrderCard(order: OrderView, notifications: NotificationState[]) {
-  const state = clientMessageState(order, notifications);
+  const state = clientDeliveryState(order, notifications);
   const notes = orderStatusNotes(order);
-  if (state !== "none") notes.push(CLIENT_MESSAGE_NOTE[state]);
+  if (state) notes.push(CHANNEL_NOTE.telegram[state.telegram], CHANNEL_NOTE.email[state.email]);
+  const retry = state !== null && (state.telegram === "pending" || state.email === "pending");
   return {
     text: formatOrderCard(order, notes),
-    keyboard: buildOrderKeyboard(order.id, order.status, state === "pending"),
+    keyboard: buildOrderKeyboard(order.id, order.status, retry),
   };
 }
 

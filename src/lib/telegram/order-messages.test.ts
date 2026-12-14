@@ -14,7 +14,7 @@ import { parseOrderCallback } from "./order-callback";
 import {
   buildOrderCard,
   buildOrderKeyboard,
-  clientMessageState,
+  clientDeliveryState,
   formatOrderCard,
   orderStatusNotes,
   sendOrderCard,
@@ -103,8 +103,13 @@ describe("card after a button press", () => {
     handledByName: "Админ <1>",
     contactTelegramId: 42,
     contactEmail: null,
+    fromAddress: "Склад, Brno",
+    toAddress: "Brno & Co",
+    scheduledFor: null,
   };
   const SENT = [{ event: "accepted", channel: "telegram", sentAt: "2026-11-05T13:05:01Z", lastError: null }];
+  const EMAIL_SENT = [{ event: "accepted", channel: "email", sentAt: "2026-11-05T13:05:01Z", lastError: null }];
+  const WITH_EMAIL = { ...VIEW, contactEmail: "a@example.test" };
 
   it("names who acted last and when each step happened", () => {
     expect(orderStatusNotes(VIEW)).toEqual(["✅ Принят: <b>Админ &lt;1&gt;</b> · 05.11.2026, 14:05"]);
@@ -119,19 +124,24 @@ describe("card after a button press", () => {
     expect(orderStatusNotes(cancelled).at(-1)).toMatch(/^🚫 Отменён/);
   });
 
-  it("says whether the client got the message", () => {
-    expect(clientMessageState({ ...VIEW, status: "new" }, [])).toBe("none");
-    expect(clientMessageState(VIEW, SENT)).toBe("sent");
-    expect(clientMessageState(VIEW, [{ ...SENT[0], sentAt: null, lastError: "403" }])).toBe("pending");
-    expect(clientMessageState(VIEW, [])).toBe("pending");
-    expect(clientMessageState({ ...VIEW, contactTelegramId: null }, [])).toBe("not_linked");
-    // Сообщение о прошлом статусе не считается: важно, знает ли клиент о текущем.
-    expect(clientMessageState({ ...VIEW, status: "delivered" }, SENT)).toBe("pending");
+  it("says whether the client got the message on each channel", () => {
+    expect(clientDeliveryState({ ...VIEW, status: "new" }, [])).toBeNull();
+    expect(clientDeliveryState(VIEW, SENT)).toEqual({ telegram: "sent", email: "skipped" });
+    expect(clientDeliveryState(VIEW, [{ ...SENT[0], sentAt: null, lastError: "403" }])).toEqual({ telegram: "pending", email: "skipped" });
+    expect(clientDeliveryState({ ...WITH_EMAIL, contactTelegramId: null }, [])).toEqual({ telegram: "skipped", email: "pending" });
+    expect(clientDeliveryState(WITH_EMAIL, [...SENT, ...EMAIL_SENT])).toEqual({ telegram: "sent", email: "sent" });
+    expect(clientDeliveryState({ ...VIEW, contactEmail: "  " }, SENT)).toEqual({ telegram: "sent", email: "skipped" });
+    // Уведомление о прошлом статусе не считается: важно, знает ли клиент о текущем.
+    expect(clientDeliveryState({ ...WITH_EMAIL, status: "delivered" }, [...SENT, ...EMAIL_SENT])).toEqual({
+      telegram: "pending",
+      email: "pending",
+    });
   });
 
   it("builds the text and buttons together", () => {
     const sent = buildOrderCard(VIEW, SENT);
     expect(sent.text).toContain("💬 Клиенту сообщено в Telegram");
+    expect(sent.text).toContain("📧 У контакта нет email, письмо не отправлено");
     expect(sent.keyboard.inline_keyboard).toHaveLength(1);
 
     const pending = buildOrderCard(VIEW, []);
@@ -141,6 +151,17 @@ describe("card after a button press", () => {
     const unlinked = buildOrderCard({ ...VIEW, contactTelegramId: null }, []);
     expect(unlinked.text).toContain("💬 Клиент не подключён к боту");
     expect(unlinked.keyboard.inline_keyboard).toHaveLength(1);
+  });
+
+  it("offers a retry when only the email did not go through", () => {
+    const card = buildOrderCard(WITH_EMAIL, SENT);
+    expect(card.text).toContain("💬 Клиенту сообщено в Telegram");
+    expect(card.text).toContain("⚠️ Письмо клиенту не отправлено");
+    expect(card.keyboard.inline_keyboard.at(-1)?.[0].text).toBe("🔁 Повторить уведомление клиенту");
+
+    const done = buildOrderCard(WITH_EMAIL, [...SENT, ...EMAIL_SENT]);
+    expect(done.text).toContain("📧 Клиенту отправлено письмо");
+    expect(done.keyboard.inline_keyboard).toHaveLength(1);
   });
 
   it("keeps a new card without notes", () => {
