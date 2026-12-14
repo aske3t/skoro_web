@@ -80,6 +80,7 @@ describe("loadOrderView", () => {
     form_data: formData,
     from_address: "Brno, Skladová 1",
     to_address: "Brno, Veveří 2",
+    scheduled_for: "2026-11-05T13:30:00Z",
     accepted_at: "2026-11-05T13:05:00Z",
     delivered_at: null,
     cancelled_at: null,
@@ -116,6 +117,9 @@ describe("loadOrderView", () => {
       handledByName: "Анна",
       contactTelegramId: 42,
       contactEmail: "b@example.test",
+      fromAddress: "Brno, Skladová 1",
+      toAddress: "Brno, Veveří 2",
+      scheduledFor: "2026-11-05T13:30:00Z",
     });
     expect(hasCall(queries[0], "eq", "id", ORDER_ID)).toBe(true);
   });
