@@ -40,13 +40,24 @@ const DONE_TEXT: Record<OrderAction, string> = {
   cancel: "Заказ отменён.",
 };
 
-const RETRY_TEXT: Record<ClientNotifyResult, string> = {
-  sent: "Сообщение клиенту отправлено.",
-  already_sent: "Клиент уже получил сообщение.",
-  busy: "Сообщение уже отправляется.",
-  failed: "Не удалось отправить сообщение клиенту. Возможно, он заблокировал бота.",
-  not_linked: "Клиент не подключён к боту.",
-};
+const CHANNEL_NAME = { telegram: "сообщение в Telegram", email: "письмо" } as const;
+
+/** Ответ на «Повторить»: что ушло, что уже было, что не удалось. `alert` — если нужно внимание админа. */
+export function retryAnswer(result: ClientNotifyResult): { text: string; alert: boolean } {
+  const channels = ["telegram", "email"] as const;
+  const failed = channels.filter((c) => result[c] === "failed");
+  const busy = channels.filter((c) => result[c] === "busy");
+  if (failed.length > 0) {
+    const hint = failed.includes("telegram") ? " Возможно, клиент заблокировал бота." : "";
+    return { text: `Не удалось отправить: ${failed.map((c) => CHANNEL_NAME[c]).join(", ")}.${hint}`, alert: true };
+  }
+  if (busy.length > 0) return { text: "Уведомление уже отправляется.", alert: false };
+  if (channels.some((c) => result[c] === "sent")) return { text: "Уведомление клиенту отправлено.", alert: false };
+  if (channels.every((c) => result[c] === "skipped")) {
+    return { text: "Клиент не подключён к боту и не указал email.", alert: true };
+  }
+  return { text: "Клиент уже получил уведомление.", alert: false };
+}
 
 /**
  * Кнопки карточки заказа в служебном боте (ADR-0005 §4, ADR-0006 §7): только админы.
@@ -76,8 +87,8 @@ export function registerOrderCallbacks(bot: Bot, deps: OrderCallbackDeps): void 
     const event = eventOfStatus(order.status);
     if (!event) return answerCallback(ctx, TEXT.nothingToRetry, true);
 
-    const result = await deps.notifyClient(order, event);
-    await answerCallback(ctx, RETRY_TEXT[result], result === "failed" || result === "not_linked");
+    const answer = retryAnswer(await deps.notifyClient(order, event));
+    await answerCallback(ctx, answer.text, answer.alert);
     await render(ctx, orderId, order);
   }
 

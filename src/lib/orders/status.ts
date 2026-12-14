@@ -95,10 +95,15 @@ export type OrderView = PlacedOrder & {
   handledByName: string | null;
   contactTelegramId: number | null;
   contactEmail: string | null;
+  /** Колонки заказа — для письма клиенту: в нём свои, чешские подписи, а не сводка формы. */
+  fromAddress: string | null;
+  toAddress: string | null;
+  /** `null` — как можно скорее. */
+  scheduledFor: string | null;
 };
 
 const VIEW_COLUMNS =
-  "id, number, status, price, form_data, from_address, to_address, accepted_at, delivered_at, cancelled_at, " +
+  "id, number, status, price, form_data, from_address, to_address, scheduled_for, accepted_at, delivered_at, cancelled_at, " +
   "handled_by_name, clients(name), client_contacts(name, phone, email, telegram_user_id), " +
   "client_options(custom_name, service_options(name, form_kind))";
 
@@ -110,6 +115,7 @@ type ViewRow = {
   form_data: Json | null;
   from_address: string | null;
   to_address: string | null;
+  scheduled_for: string | null;
   accepted_at: string | null;
   delivered_at: string | null;
   cancelled_at: string | null;
@@ -170,5 +176,8 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     handledByName: data.handled_by_name,
     contactTelegramId: data.client_contacts?.telegram_user_id ?? null,
     contactEmail: data.client_contacts?.email ?? null,
+    fromAddress: data.from_address,
+    toAddress: data.to_address,
+    scheduledFor: data.scheduled_for,
   };
 }

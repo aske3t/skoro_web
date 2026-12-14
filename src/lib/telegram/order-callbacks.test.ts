@@ -3,7 +3,7 @@ import type { Update, UserFromGetMe } from "grammy/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrderView } from "../orders/status";
 import { buildOrderCallback } from "./order-callback";
-import { registerOrderCallbacks, type OrderCallbackDeps } from "./order-callbacks";
+import { registerOrderCallbacks, retryAnswer, type OrderCallbackDeps } from "./order-callbacks";
 
 const ADMIN = 100;
 const STRANGER = 200;
@@ -27,6 +27,9 @@ const VIEW: OrderView = {
   handledByName: "Админ",
   contactTelegramId: 42,
   contactEmail: null,
+  fromAddress: "Brno, Skladová 1",
+  toAddress: "Brno",
+  scheduledFor: null,
 };
 
 type Sent = { method: string; payload: Record<string, unknown> };
@@ -35,7 +38,7 @@ function setup(overrides: Partial<OrderCallbackDeps> = {}) {
   const deps: OrderCallbackDeps = {
     apply: vi.fn(async () => ({ code: "ok" as const })),
     loadOrder: vi.fn(async () => VIEW),
-    notifyClient: vi.fn(async () => "sent" as const),
+    notifyClient: vi.fn(async () => ({ telegram: "sent" as const, email: "skipped" as const })),
     loadNotifications: vi.fn(async () => [
       { event: "accepted", channel: "telegram", sentAt: "2026-11-05T13:05:01Z", lastError: null },
     ]),
@@ -131,14 +134,14 @@ describe("order buttons", () => {
 
   it("offers a retry when the client message did not go through", async () => {
     const { bot, sent } = setup({
-      notifyClient: vi.fn(async () => "failed" as const),
+      notifyClient: vi.fn(async () => ({ telegram: "failed" as const, email: "skipped" as const })),
       loadNotifications: vi.fn(async () => [
         { event: "accepted", channel: "telegram", sentAt: null, lastError: "403: Forbidden" },
       ]),
     });
     await bot.handleUpdate(press(ADMIN, buildOrderCallback("accept", ORDER_ID)));
     expect(editOf(sent)?.text).toContain("⚠️ Сообщение клиенту в Telegram не доставлено");
-    expect(buttonsOf(sent)).toContain("🔁 Повторить сообщение клиенту");
+    expect(buttonsOf(sent)).toContain("🔁 Повторить уведомление клиенту");
   });
 
   it("answers instead of staying silent when loading fails", async () => {
@@ -163,12 +166,12 @@ describe("retry button", () => {
     await bot.handleUpdate(press(ADMIN, buildOrderCallback("notify", ORDER_ID)));
     expect(deps.apply).not.toHaveBeenCalled();
     expect(deps.notifyClient).toHaveBeenCalledWith(VIEW, "accepted");
-    expect(answerOf(sent)).toMatchObject({ text: "Сообщение клиенту отправлено." });
+    expect(answerOf(sent)).toMatchObject({ text: "Уведомление клиенту отправлено." });
     expect(editOf(sent)).toBeDefined();
   });
 
   it("warns when it fails again", async () => {
-    const { bot, sent } = setup({ notifyClient: vi.fn(async () => "failed" as const) });
+    const { bot, sent } = setup({ notifyClient: vi.fn(async () => ({ telegram: "failed" as const, email: "skipped" as const })) });
     await bot.handleUpdate(press(ADMIN, buildOrderCallback("notify", ORDER_ID)));
     expect(answerOf(sent)).toMatchObject({ show_alert: true });
   });
@@ -184,6 +187,30 @@ describe("retry button", () => {
     const { bot, deps } = setup();
     await bot.handleUpdate(press(STRANGER, buildOrderCallback("notify", ORDER_ID)));
     expect(deps.notifyClient).not.toHaveBeenCalled();
+  });
+});
+
+describe("retryAnswer", () => {
+  it("says what went out", () => {
+    expect(retryAnswer({ telegram: "sent", email: "sent" })).toEqual({ text: "Уведомление клиенту отправлено.", alert: false });
+    expect(retryAnswer({ telegram: "already_sent", email: "sent" })).toEqual({ text: "Уведомление клиенту отправлено.", alert: false });
+    expect(retryAnswer({ telegram: "already_sent", email: "skipped" })).toEqual({ text: "Клиент уже получил уведомление.", alert: false });
+  });
+
+  it("names the channels that failed", () => {
+    expect(retryAnswer({ telegram: "sent", email: "failed" })).toEqual({ text: "Не удалось отправить: письмо.", alert: true });
+    expect(retryAnswer({ telegram: "failed", email: "failed" })).toEqual({
+      text: "Не удалось отправить: сообщение в Telegram, письмо. Возможно, клиент заблокировал бота.",
+      alert: true,
+    });
+  });
+
+  it("reports a send in progress and a contact without channels", () => {
+    expect(retryAnswer({ telegram: "busy", email: "sent" })).toEqual({ text: "Уведомление уже отправляется.", alert: false });
+    expect(retryAnswer({ telegram: "skipped", email: "skipped" })).toEqual({
+      text: "Клиент не подключён к боту и не указал email.",
+      alert: true,
+    });
   });
 });
 
