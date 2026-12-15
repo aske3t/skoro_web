@@ -1,4 +1,6 @@
-import type { Bot, Context } from "grammy";
+import type { Api, Bot, Context } from "grammy";
+import { escapeHtml } from "../html.ts";
+import type { DeclineResult } from "../orders/declines.ts";
 import type { NotificationState } from "../notifications/deliver.ts";
 import {
   eventOfAction,
@@ -14,28 +16,37 @@ import { displayName } from "./lead-message.ts";
 import { parseOrderCallback } from "./order-callback.ts";
 import { buildOrderCard } from "./order-messages.ts";
 import type { ClientNotifyResult } from "./order-notify.ts";
-import { isAdminFromEnv } from "./permissions.ts";
+import { staffRoleFromEnv, type StaffRole } from "./permissions.ts";
 import { telegramErrorText } from "./telegram-errors.ts";
 
 export type OrderCallbackDeps = {
-  apply: (orderId: string, action: OrderAction, actor: OrderActor) => Promise<OrderActionResult>;
+  apply: (orderId: string, action: OrderAction, actor: OrderActor, onlyAcceptedBy?: number) => Promise<OrderActionResult>;
   loadOrder: (orderId: string) => Promise<OrderView | null>;
   notifyClient: (order: OrderView, event: OrderEvent) => Promise<ClientNotifyResult>;
   loadNotifications: (orderId: string) => Promise<NotificationState[]>;
+  decline: (orderId: string, courier: OrderActor) => Promise<DeclineResult>;
+  saveDeclinePrompt: (orderId: string, courierTgId: number, prompt: { chatId: number; messageId: number }) => Promise<void>;
 };
 
 const TEXT = {
-  forbidden: "Это действие доступно только администраторам.",
+  forbidden: "Недостаточно прав.",
+  adminOnly: "Это может только админ.",
+  deliverForbidden: "Отметить доставку может только принявший курьер или админ.",
   unknown: "Неизвестное действие.",
   notFound: "Заказ не найден.",
   error: "Не удалось выполнить действие. Попробуйте ещё раз.",
+  alreadyAccepted: (name: string | null) => (name ? `Заказ уже принял(а): ${name}.` : "Заказ уже принят."),
   alreadyHandled: (name: string | null) => (name ? `Заказ уже обработал(а): ${name}.` : "Заказ уже обработан."),
   nothingToRetry: "Клиенту пока нечего сообщать.",
+  refused: "Отказ записан. Напишите причину ответом на сообщение бота.",
+  alreadyRefused: "Вы уже отказались от этого заказа.",
+  refuseClosed: "Заказ уже не новый — отказываться не от чего.",
+  reasonPrompt: (mention: string, number: number | null) =>
+    `${mention}, напишите причину отказа от заказа №${number ?? "—"} ответом на это сообщение.`,
 } as const;
 
 const DONE_TEXT: Record<OrderAction, string> = {
   accept: "Заказ принят.",
-  decline: "Заказ отклонён.",
   deliver: "Заказ отмечен доставленным.",
   cancel: "Заказ отменён.",
 };
@@ -59,26 +70,48 @@ export function retryAnswer(result: ClientNotifyResult): { text: string; alert: 
   return { text: "Клиент уже получил уведомление.", alert: false };
 }
 
+/** Упоминание в группе: по username, иначе ссылкой на пользователя — так `force_reply` с `selective` его найдёт. */
+export function mentionOf(user: { id: number; username?: string; first_name: string; last_name?: string }): string {
+  if (user.username) return `@${escapeHtml(user.username)}`;
+  return `<a href="tg://user?id=${user.id}">${escapeHtml(displayName(user))}</a>`;
+}
+
+/** Карточка из БД: статус, «кто и когда», отказы, дошло ли уведомление клиенту, кнопки по статусу. */
+export async function renderOrderCard(
+  api: Api,
+  target: { chatId: number; messageId: number },
+  order: OrderView,
+  notifications: NotificationState[],
+): Promise<void> {
+  const card = buildOrderCard(order, notifications);
+  try {
+    await api.editMessageText(target.chatId, target.messageId, card.text, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+      reply_markup: card.keyboard,
+    });
+  } catch (error) {
+    // Действие уже сохранено; сбой правки карточки (в т.ч. «message is not modified») не ломает обработку.
+    console.error("[telegram] order card edit failed:", telegramErrorText(error));
+  }
+}
+
+/** Что может роль (ADR-0005 §4). Курьер не повторяет уведомления и не отменяет. */
+function allowed(role: StaffRole, action: string): boolean {
+  if (role === "admin") return true;
+  return action === "accept" || action === "refuse" || action === "deliver";
+}
+
 /**
- * Кнопки карточки заказа в служебном боте (ADR-0005 §4, ADR-0006 §7): только админы.
+ * Кнопки карточки заказа в служебном боте (ADR-0005 §4, ADR-0006 §7): админы и курьеры.
  * Регистрировать до кнопок заявок: те отвечают на все нажатия, которых не обработали раньше.
  */
 export function registerOrderCallbacks(bot: Bot, deps: OrderCallbackDeps): void {
-  /** Карточка из БД: статус, «кто и когда», дошло ли сообщение клиенту, кнопки по статусу. */
   async function render(ctx: Context, orderId: string, loaded?: OrderView | null): Promise<void> {
     const order = loaded ?? (await deps.loadOrder(orderId));
-    if (!order) return;
-    const card = buildOrderCard(order, await deps.loadNotifications(orderId));
-    try {
-      await ctx.editMessageText(card.text, {
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        reply_markup: card.keyboard,
-      });
-    } catch (error) {
-      // Статус уже сохранён; сбой правки карточки (в т.ч. «message is not modified») не ломает обработку.
-      console.error("[telegram] order card edit failed:", telegramErrorText(error));
-    }
+    const message = ctx.callbackQuery?.message;
+    if (!order || !message) return;
+    await renderOrderCard(ctx.api, { chatId: message.chat.id, messageId: message.message_id }, order, await deps.loadNotifications(orderId));
   }
 
   async function retry(ctx: Context, orderId: string): Promise<void> {
@@ -92,34 +125,93 @@ export function registerOrderCallbacks(bot: Bot, deps: OrderCallbackDeps): void 
     await render(ctx, orderId, order);
   }
 
+  /** Отказ курьера: заказ остаётся `new`, бот просит причину ответом на карточку (без `session()`, P-46). */
+  async function refuse(ctx: Context, orderId: string, actor: OrderActor): Promise<void> {
+    const result = await deps.decline(orderId, actor);
+    switch (result) {
+      case "not_found":
+        return answerCallback(ctx, TEXT.notFound, true);
+      case "error":
+        return answerCallback(ctx, TEXT.error, true);
+      case "already":
+        return answerCallback(ctx, TEXT.alreadyRefused, true);
+      case "not_open":
+        await answerCallback(ctx, TEXT.refuseClosed, true);
+        return render(ctx, orderId);
+      case "ok":
+        break;
+    }
+
+    await answerCallback(ctx, TEXT.refused);
+    const order = await deps.loadOrder(orderId);
+    const card = ctx.callbackQuery?.message;
+    if (card && ctx.from) {
+      try {
+        const prompt = await ctx.api.sendMessage(card.chat.id, TEXT.reasonPrompt(mentionOf(ctx.from), order?.number ?? null), {
+          parse_mode: "HTML",
+          reply_parameters: { message_id: card.message_id },
+          reply_markup: { force_reply: true, selective: true },
+        });
+        await deps.saveDeclinePrompt(orderId, actor.telegramId, { chatId: prompt.chat.id, messageId: prompt.message_id });
+      } catch (error) {
+        // Без запроса причины отказ всё равно дойдёт до админов: обход пришлёт «причина не указана».
+        console.error("[telegram] decline prompt failed:", telegramErrorText(error));
+      }
+    }
+    await render(ctx, orderId, order);
+  }
+
+  async function transition(ctx: Context, orderId: string, action: OrderAction, role: StaffRole, actor: OrderActor) {
+    let onlyAcceptedBy: number | undefined;
+    if (action === "deliver" && role === "courier") {
+      const order = await deps.loadOrder(orderId);
+      if (!order) return answerCallback(ctx, TEXT.notFound, true);
+      if (order.status === "in_progress" && order.acceptedByTgId !== actor.telegramId) {
+        return answerCallback(ctx, TEXT.deliverForbidden, true);
+      }
+      onlyAcceptedBy = actor.telegramId;
+    }
+
+    const result = await deps.apply(orderId, action, actor, onlyAcceptedBy);
+    switch (result.code) {
+      case "ok": {
+        await answerCallback(ctx, DONE_TEXT[action]);
+        const order = await deps.loadOrder(orderId);
+        if (order) await deps.notifyClient(order, eventOfAction(action));
+        await render(ctx, orderId, order);
+        return;
+      }
+      case "already_handled": {
+        // Второй курьер, повтор или гонка: показываем, кто успел, и обновляем устаревшую карточку.
+        const text =
+          result.status === "in_progress" && action === "accept"
+            ? TEXT.alreadyAccepted(result.acceptedByName)
+            : action === "deliver" && result.status === "in_progress"
+              ? TEXT.deliverForbidden
+              : TEXT.alreadyHandled(result.handledByName);
+        await answerCallback(ctx, text, true);
+        await render(ctx, orderId);
+        return;
+      }
+      case "not_found":
+        return answerCallback(ctx, TEXT.notFound, true);
+      case "error":
+        return answerCallback(ctx, TEXT.error, true);
+    }
+  }
+
   bot.callbackQuery(/^order:/, async (ctx) => {
-    if (!isAdminFromEnv(ctx.from.id)) return answerCallback(ctx, TEXT.forbidden, true);
+    const role = staffRoleFromEnv(ctx.from.id);
+    if (!role) return answerCallback(ctx, TEXT.forbidden, true);
     const parsed = parseOrderCallback(ctx.callbackQuery.data);
     if (!parsed) return answerCallback(ctx, TEXT.unknown, true);
+    if (!allowed(role, parsed.action)) return answerCallback(ctx, TEXT.adminOnly, true);
 
+    const actor: OrderActor = { telegramId: ctx.from.id, name: displayName(ctx.from) };
     try {
       if (parsed.action === "notify") return await retry(ctx, parsed.orderId);
-
-      const { action, orderId } = parsed;
-      const result = await deps.apply(orderId, action, { telegramId: ctx.from.id, name: displayName(ctx.from) });
-      switch (result.code) {
-        case "ok": {
-          await answerCallback(ctx, DONE_TEXT[action]);
-          const order = await deps.loadOrder(orderId);
-          if (order) await deps.notifyClient(order, eventOfAction(action));
-          await render(ctx, orderId, order);
-          return;
-        }
-        case "already_handled":
-          // Второй админ или повтор: показываем, кто успел, и обновляем устаревшую карточку.
-          await answerCallback(ctx, TEXT.alreadyHandled(result.handledByName), true);
-          await render(ctx, orderId);
-          return;
-        case "not_found":
-          return answerCallback(ctx, TEXT.notFound, true);
-        case "error":
-          return answerCallback(ctx, TEXT.error, true);
-      }
+      if (parsed.action === "refuse") return await refuse(ctx, parsed.orderId, actor);
+      return await transition(ctx, parsed.orderId, parsed.action, role, actor);
     } catch (error) {
       console.error("[telegram] order callback failed:", telegramErrorText(error));
       await answerCallback(ctx, TEXT.error, true);

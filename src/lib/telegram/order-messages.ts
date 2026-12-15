@@ -29,16 +29,17 @@ const VALUE_MAX = 1000;
 
 export const ORDER_BUTTON_TEXT = {
   accept: "✅ Принять",
-  decline: "❌ Отклонить",
+  refuse: "🙅 Отказаться",
   deliver: "📦 Доставлен",
-  cancel: "🚫 Отменить",
+  cancel: "❌ Отменить",
   notify: "🔁 Повторить уведомление клиенту",
 } as const satisfies Record<OrderCallbackAction, string>;
 
-// Кнопки по статусу: новый — принять или отклонить, принятый — доставлен или отменить.
-const STATUS_BUTTONS: Record<OrderStatus, OrderCallbackAction[]> = {
-  new: ["accept", "decline"],
-  in_progress: ["deliver", "cancel"],
+// Кнопки по статусу (ADR-0006 §7): у нового — принять или отказаться (курьеры и админы) и отменить заказ
+// (админ); у принятого — доставлен (принявший или админ) и отменить (админ). Видны всем, права — при нажатии.
+const STATUS_ROWS: Record<OrderStatus, { action: OrderCallbackAction; text?: string }[][]> = {
+  new: [[{ action: "accept" }, { action: "refuse" }], [{ action: "cancel", text: "❌ Отменить заказ" }]],
+  in_progress: [[{ action: "deliver" }, { action: "cancel" }]],
   delivered: [],
   cancelled: [],
 };
@@ -66,29 +67,37 @@ export function formatOrderCard(order: PlacedOrder, notes: string[] = []): strin
 }
 
 export function buildOrderKeyboard(orderId: string, status: OrderStatus = "new", retry = false) {
-  const rows = [];
-  const actions = STATUS_BUTTONS[status];
-  if (actions.length > 0) {
-    rows.push(actions.map((action) => ({ text: ORDER_BUTTON_TEXT[action], callback_data: buildOrderCallback(action, orderId) })));
-  }
+  const rows = STATUS_ROWS[status].map((row) =>
+    row.map(({ action, text }) => ({ text: text ?? ORDER_BUTTON_TEXT[action], callback_data: buildOrderCallback(action, orderId) })),
+  );
   if (retry) {
     rows.push([{ text: ORDER_BUTTON_TEXT.notify, callback_data: buildOrderCallback("notify", orderId) }]);
   }
   return { inline_keyboard: rows };
 }
 
-/** Строки «кто и когда»: время у каждого шага, имя — у последнего (одна пара `handled_by_*`). */
+/**
+ * Строки «кто и когда»: принял — по `accepted_by_*`, доставил и отменил — по `handled_by_*` (последний нажавший).
+ * Ниже — отказы курьеров с причинами.
+ */
 export function orderStatusNotes(order: OrderView): string[] {
   const by = (status: OrderStatus) =>
     order.status === status && order.handledByName ? `: <b>${escapeHtml(order.handledByName)}</b>` : "";
   const at = (iso: string) => formatPragueDateTime(new Date(iso));
 
   const notes: string[] = [];
-  if (order.acceptedAt) notes.push(`✅ Принят${by("in_progress")} · ${at(order.acceptedAt)}`);
+  for (const decline of order.declines) {
+    const why = decline.reason ? ` — ${escapeHtml(clip(decline.reason))}` : " — причина не указана";
+    notes.push(`🙅 Отказался: ${escapeHtml(decline.courierName)}${why}`);
+  }
+  if (order.acceptedAt) {
+    const acceptedBy = order.acceptedByName ? `: <b>${escapeHtml(order.acceptedByName)}</b>` : by("in_progress");
+    notes.push(`✅ Принял${acceptedBy} · ${at(order.acceptedAt)}`);
+  }
   if (order.deliveredAt) notes.push(`📦 Доставлен${by("delivered")} · ${at(order.deliveredAt)}`);
   if (order.cancelledAt) {
-    // Отмена до принятия — отклонение, после — отмена.
-    notes.push(`${order.acceptedAt ? "🚫 Отменён" : "❌ Отклонён"}${by("cancelled")} · ${at(order.cancelledAt)}`);
+    const when = order.acceptedAt ? "" : " до принятия";
+    notes.push(`❌ Отменён${when}${by("cancelled")} · ${at(order.cancelledAt)}`);
   }
   return notes;
 }
