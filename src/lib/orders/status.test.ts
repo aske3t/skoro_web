@@ -8,7 +8,7 @@ const ACTOR = { telegramId: 100, name: "Админ" };
 
 describe("events", () => {
   it("map actions and statuses to the client event", () => {
-    expect(ORDER_ACTIONS.map(eventOfAction)).toEqual(["accepted", "cancelled", "delivered", "cancelled"]);
+    expect(ORDER_ACTIONS.map(eventOfAction)).toEqual(["accepted", "delivered", "cancelled"]);
     expect(eventOfStatus("new")).toBeNull();
     expect(eventOfStatus("in_progress")).toBe("accepted");
     expect(eventOfStatus("delivered")).toBe("delivered");
@@ -18,25 +18,36 @@ describe("events", () => {
 
 describe("applyOrderAction", () => {
   it.each([
-    ["accept", "new", { status: "in_progress", accepted_at: NOW.toISOString() }],
-    ["decline", "new", { status: "cancelled", cancelled_at: NOW.toISOString(), cancelled_by: "admin" }],
-    ["deliver", "in_progress", { status: "delivered", delivered_at: NOW.toISOString() }],
-    ["cancel", "in_progress", { status: "cancelled", cancelled_at: NOW.toISOString(), cancelled_by: "admin" }],
-  ] as const)("%s moves the order only from %s", async (action, from, stamps) => {
+    [
+      "accept",
+      ["new"],
+      { status: "in_progress", accepted_at: NOW.toISOString(), accepted_by_tg_id: 100, accepted_by_name: "Админ" },
+    ],
+    ["deliver", ["in_progress"], { status: "delivered", delivered_at: NOW.toISOString() }],
+    ["cancel", ["new", "in_progress"], { status: "cancelled", cancelled_at: NOW.toISOString(), cancelled_by: "admin" }],
+  ] as const)("%s moves the order only from %j", async (action, from, stamps) => {
     const { db, queries } = fakeSupabase([ok({ id: ORDER_ID })]);
     expect(await applyOrderAction(db, { orderId: ORDER_ID, action, actor: ACTOR, now: NOW })).toEqual({ code: "ok" });
 
     expect(argsOf(queries[0], "update")).toEqual([{ ...stamps, handled_by_tg_id: 100, handled_by_name: "Админ" }]);
     expect(hasCall(queries[0], "eq", "id", ORDER_ID)).toBe(true);
-    expect(hasCall(queries[0], "eq", "status", from)).toBe(true);
+    expect(argsOf(queries[0], "in")).toEqual(["status", from]);
+    expect(queries[0].some(([method, column]) => method === "eq" && column === "accepted_by_tg_id")).toBe(false);
   });
 
-  it("reports who already handled the order", async () => {
-    const { db } = fakeSupabase([ok(null), ok({ status: "in_progress", handled_by_name: "Анна" })]);
+  it("limits delivery to the courier who accepted when asked", async () => {
+    const { db, queries } = fakeSupabase([ok({ id: ORDER_ID })]);
+    await applyOrderAction(db, { orderId: ORDER_ID, action: "deliver", actor: ACTOR, now: NOW, onlyAcceptedBy: 300 });
+    expect(hasCall(queries[0], "eq", "accepted_by_tg_id", 300)).toBe(true);
+  });
+
+  it("reports who already handled and who accepted the order", async () => {
+    const { db } = fakeSupabase([ok(null), ok({ status: "in_progress", handled_by_name: "Анна", accepted_by_name: "Иван" })]);
     expect(await applyOrderAction(db, { orderId: ORDER_ID, action: "accept", actor: ACTOR, now: NOW })).toEqual({
       code: "already_handled",
       status: "in_progress",
       handledByName: "Анна",
+      acceptedByName: "Иван",
     });
   });
 
@@ -85,6 +96,15 @@ describe("loadOrderView", () => {
     delivered_at: null,
     cancelled_at: null,
     handled_by_name: "Анна",
+    accepted_by_tg_id: 300,
+    accepted_by_name: "Иван",
+    escalated_at: null,
+    tg_chat_id: -100,
+    tg_message_id: 55,
+    order_declines: [
+      { courier_tg_id: 401, courier_name: "Пётр", reason: null, created_at: "2026-11-05T13:04:00Z" },
+      { courier_tg_id: 400, courier_name: "Ольга", reason: "далеко", created_at: "2026-11-05T13:02:00Z" },
+    ],
     clients: { name: "Клиент А" },
     client_contacts: { name: "Борис", phone: "+420777000111", email: "b@example.test", telegram_user_id: 42 },
     client_options: { custom_name: null, service_options: { name: "Доставка по городу", form_kind: "city_delivery" } },
@@ -120,6 +140,15 @@ describe("loadOrderView", () => {
       fromAddress: "Brno, Skladová 1",
       toAddress: "Brno, Veveří 2",
       scheduledFor: "2026-11-05T13:30:00Z",
+      acceptedByTgId: 300,
+      acceptedByName: "Иван",
+      escalatedAt: null,
+      tgChatId: -100,
+      tgMessageId: 55,
+      declines: [
+        { courierTgId: 400, courierName: "Ольга", reason: "далеко", createdAt: "2026-11-05T13:02:00Z" },
+        { courierTgId: 401, courierName: "Пётр", reason: null, createdAt: "2026-11-05T13:04:00Z" },
+      ],
     });
     expect(hasCall(queries[0], "eq", "id", ORDER_ID)).toBe(true);
   });
