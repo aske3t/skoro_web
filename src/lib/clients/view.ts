@@ -1,0 +1,79 @@
+// Что админка показывает о клиенте. Без серверного кода: типы и поиск нужны страницам.
+
+export type ClientListItem = {
+  id: string;
+  name: string;
+  type: string;
+  ico: string | null;
+  status: string;
+  contacts: number;
+};
+
+export type ContactView = {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  /** Только факт: сам Telegram id и хэш приглашения в браузер не отдаются. */
+  telegramLinked: boolean;
+};
+
+export type LocationView = {
+  id: string;
+  name: string;
+  address: string;
+  contactName: string | null;
+  contactPhone: string | null;
+  active: boolean;
+};
+
+export type TariffLine = {
+  label: string;
+  price: number;
+  /** Своей цены у клиента нет, действует базовая цена слота. */
+  base: boolean;
+};
+
+export type TariffView =
+  | { valid: true; lines: TariffLine[]; byLocation: { location: string; lines: TariffLine[] }[] }
+  | { valid: false };
+
+export type OptionView = {
+  id: string;
+  name: string;
+  active: boolean;
+  tariff: TariffView;
+  /** Точка или адрес забора по умолчанию. */
+  pickup: string | null;
+};
+
+export type ClientCardData = {
+  id: string;
+  name: string;
+  type: string;
+  ico: string | null;
+  email: string | null;
+  phone: string | null;
+  paymentMethod: string;
+  status: string;
+  contacts: ContactView[];
+  locations: LocationView[];
+  options: OptionView[];
+};
+
+/** Регистр и диакритика не важны: «pekarna» находит «Pekárna». */
+const searchable = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/**
+ * Поиск по названию и IČO. Идёт в браузере по уже загруженному списку: клиентов десятки,
+ * а запрос с именем клиента не попадает ни в адрес, ни в логи.
+ */
+export function filterClients(clients: readonly ClientListItem[], query: string): ClientListItem[] {
+  const text = searchable(query.trim());
+  if (!text) return [...clients];
+  const digits = /^[\d\s]+$/.test(text) ? text.replace(/\s/g, "") : null;
+  return clients.filter(
+    (client) => searchable(client.name).includes(text) || (digits !== null && client.ico?.includes(digits) === true),
+  );
+}
