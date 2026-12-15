@@ -109,6 +109,80 @@
     transform: translateY(0);
   }
 
+  /* ——— двойной ползунок (Abons) ———————————————
+     Два input range друг на друге; дорожку и заливку рисует разметка.
+     Указатель ловят только ручки, чтобы обе были доступны мышью. */
+  .range-dual {
+    -webkit-appearance: none;
+    appearance: none;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+  .range-dual::-webkit-slider-runnable-track {
+    height: 100%;
+    background: transparent;
+  }
+  .range-dual::-moz-range-track {
+    background: transparent;
+  }
+  .range-dual::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    pointer-events: auto;
+    cursor: grab;
+    width: 24px;
+    height: 24px;
+    margin-top: 10px; /* (44px высота поля − 24px ручка) / 2 */
+    border-radius: 9999px;
+    border: 4px solid theme("colors.brand.DEFAULT");
+    background: theme("colors.ink.DEFAULT");
+    box-shadow: 0 4px 14px rgb(14 8 22 / 0.5);
+    transition: transform 150ms ease-out;
+  }
+  .range-dual::-moz-range-thumb {
+    pointer-events: auto;
+    cursor: grab;
+    width: 16px;
+    height: 16px;
+    border-radius: 9999px;
+    border: 4px solid theme("colors.brand.DEFAULT");
+    background: theme("colors.ink.DEFAULT");
+    box-shadow: 0 4px 14px rgb(14 8 22 / 0.5);
+    transition: transform 150ms ease-out;
+  }
+  .range-dual:hover::-webkit-slider-thumb,
+  .range-dual:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  .range-dual:hover::-moz-range-thumb,
+  .range-dual:active::-moz-range-thumb {
+    transform: scale(1.15);
+  }
+  .range-dual:focus-visible {
+    outline: none;
+  }
+  .range-dual:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid theme("colors.brand.glow");
+    outline-offset: 3px;
+  }
+  .range-dual:focus-visible::-moz-range-thumb {
+    outline: 2px solid theme("colors.brand.glow");
+    outline-offset: 3px;
+  }
+  /* Webkit- и moz-селекторы раздельно: незнакомый псевдоэлемент отменяет всё правило. */
+  @media (prefers-reduced-motion: reduce) {
+    .range-dual::-webkit-slider-thumb {
+      transition: none;
+    }
+    .range-dual::-moz-range-thumb {
+      transition: none;
+    }
+  }
+
   /* ——— shared scrollbars ————————————————— */
   .no-scrollbar::-webkit-scrollbar {
     display: none;
@@ -152,6 +226,83 @@
 
 }
 
+/* ——— сцена футера: Старе Место и фургон (FooterScene) ——————————
+   Слои поднимаются при первом появлении. Фургон и посылки двигает скрипт, только пока сцена
+   на экране; колёса и покачивание кузова — CSS, тоже только при .is-running. */
+.city-scene .city-layer {
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 900ms ease,
+    transform 1400ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i, 0) * 140ms);
+}
+.city-scene.is-visible .city-layer {
+  opacity: 1;
+  transform: none;
+}
+/* До первого кадра фургон стоит слева за кадром. */
+.city-scene .van {
+  transform: translateX(-100%);
+  will-change: transform;
+}
+.city-scene .van-body {
+  animation: van-bob 420ms ease-in-out infinite alternate paused;
+}
+.city-scene .van-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: van-wheel 600ms linear infinite paused;
+}
+.city-scene.is-running .van-body,
+.city-scene.is-running .van-wheel {
+  animation-play-state: running;
+}
+/* Посылка: кремовая коробка с фиолетовой лентой, в цветах фургона. */
+.city-scene .parcel {
+  background:
+    linear-gradient(90deg, transparent 40%, #925af4 40% 60%, transparent 60%),
+    #f4ede1;
+  box-shadow: 0 0 0 1px rgb(14 8 22 / 0.4);
+}
+/* Окно-адрес: тёмное, пока не долетела посылка; гаснет плавно, когда фургон уходит на новый круг. */
+.city-scene .drop-window {
+  transition: fill 1.6s ease;
+}
+.city-scene .drop-window.is-lit {
+  fill: #ffe3a3;
+  filter: drop-shadow(0 0 3px rgb(255 227 163 / 0.9));
+  transition: fill 300ms ease;
+}
+@keyframes van-bob {
+  to {
+    transform: translateY(-1px);
+  }
+}
+@keyframes van-wheel {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Без движения: город сразу на месте, фургон припаркован, доставленные окна горят. */
+@media (prefers-reduced-motion: reduce) {
+  .city-scene .city-layer {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .city-scene .van {
+    left: 70%;
+  }
+  .city-scene .van-body,
+  .city-scene .van-wheel {
+    animation: none;
+  }
+  .city-scene .drop-window {
+    fill: #ffe3a3;
+  }
+}
+
 /* ——— Google Places autocomplete ———————————————— */
 /* Вынесено из @layer — иначе Google-инжект бьёт по каскаду. */
 .pac-container {
@@ -165,7 +316,7 @@
     0 0 0 1px rgb(146 90 244 / 0.05) !important;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif !important;
   overflow: hidden !important;
 }
 

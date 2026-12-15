@@ -1,19 +1,19 @@
 const items = [
-  "Заявка принята",
-  "Маршрут рассчитан",
-  "Курьер назначен",
-  "Забор выполнен",
-  "Доставка в пути",
-  "Получатель уведомлен",
-  "Подпись получена",
-  "Отчет отправлен",
+  "Доставка B2B/B2C",
+  "Мультимаршруты",
+  "Работа с наличными",
+  "Работа по доверенности",
+  "Крупногабаритные перевозки",
+  "Отправка посылок",
+  "Междугородние рейсы",
+  "Отчетность в удобном формате",
 ];
 
 export default function MarqueeTicker() {
   const doubled = [...items, ...items];
   return (
     <div className="relative overflow-hidden border-y border-hairline bg-bg-deep py-4">
-      <div className="flex w-max animate-marquee gap-10 whitespace-nowrap font-mono text-[11px] uppercase tracking-label text-ink-muted">
+      <div className="flex w-max animate-marquee gap-10 whitespace-nowrap text-sm text-ink-muted">
         {doubled.map((t, i) => (
           <span key={i} className="inline-flex items-center gap-4">
             <span

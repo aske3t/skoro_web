@@ -101,3 +101,50 @@ where n.nspname = 'public';
 | F-2…F-5, F-7, F-9, F-12…F-14 | без изменений, см. [CURRENT §9](CURRENT.md) | — |
 
 `migration list` синхронен, `db diff` пуст (проверено владельцем).
+
+## 7. Пилот бота: миграция `20261105180000_client_options` (ADR-0006)
+
+> **Статус на 2026-11-06: применена владельцем**, типы перегенерированы. Проверена на локальном Postgres (PGlite) со всей цепочкой миграций и ролями `anon`, `authenticated`, `service_role`, default privileges — как в Supabase. Проверку на самой БД делал владелец, вывод агент не видел.
+
+| Объект | anon, authenticated | service_role |
+|---|---|---|
+| `clients`, `client_contacts`, `client_locations`, `telegram_users`, `service_options`, `client_options`, `notifications`, `bot_sessions` | нет доступа: `revoke all`, RLS включён, политик нет | чтение и запись |
+| `create_option_order` (`security definer`, `search_path = ''`) | нет `execute` | `execute` |
+| `client_options_check_owner` (функция триггера, без `security definer`, `search_path = ''`) | нет `execute` | — |
+| `orders_number_seq` | нет доступа | `usage`, `select` |
+
+**Изменения существующих объектов.** **[Факт]** Сверено с `origin/main`: прод пишет в `orders` только через `create_order_for_user`, читает через `select("*")` в `lib/account/queries.ts`.
+
+| Изменение | Почему совместимо с `main` |
+|---|---|
+| `orders`: новые колонки и `number` | Все допускают `null` или имеют default. `create_order_for_user` возвращает строку целиком (`returning *`), лишние поля не мешают |
+| `orders.user_id` без `not null` | Прод всегда передаёт пользователя. Строки без `user_id` скрыты от кабинета политикой `auth.uid() = user_id` |
+| `orders.payment_status`: default `pending_payment`, `check (paid, pending_payment)` | Функция задаёт оба значения явно, других в данных нет (диагностика 2026-11-05: `paid` × 3). Закрывает F-9 для `orders`; `payments` — TASK-006 |
+| `leads.delivery_at` | Новая колонка с `null`. Прод читает `leads` своим списком колонок |
+
+**Не меняется до contract-шага:** `create_order_for_user`, старые политики по `user_id`, каскад от `auth.users` (F-12).
+
+## 8. Шаг 5.3 пилота: миграция `20261215120000_orders_sweep` (ADR-0006 §9, P-50)
+
+> **Статус на 2026-12-15: написана, к удалённой БД не применена.** Проверена на локальном Postgres (PGlite) со всей цепочкой миграций; `pg_cron`, `pg_net` и Vault там заменены заглушками, команда задачи выполнена отдельно (17 проверок).
+
+| Объект | anon, authenticated | service_role |
+|---|---|---|
+| `order_declines` | нет доступа: `revoke all`, RLS включён, политик нет | чтение и запись |
+| `orders.escalated_at`, `accepted_by_tg_id`, `accepted_by_name` | как у `orders` (только свои строки по старой политике) | чтение и запись |
+| Задача `pg_cron` `orders-sweep` | — | — |
+
+- **Изменения существующих объектов** — только новые колонки `orders` (допускают `null`) и частичный индекс. **[Факт]** Код `main` их не читает: `select("*")` в `lib/account/queries.ts` лишние поля не ломают.
+- **Схемы `cron`, `net`, `vault`.** **[Факт по документации Supabase]** У схемы `net` право `USAGE` выдано `PUBLIC`, поэтому `anon` и `authenticated` формально видят `net.http_request_queue` и `net._http_response`. Данные это не открывает: схема `net` не отдаётся через Data API, а обе роли — `NOLOGIN`. Отзывать `PUBLIC` агент не стал: это настройка Supabase.
+- **Секрет в очереди.** Пока запрос не ушёл, `pg_net` держит расшифрованный `cron_secret` в `net.http_request_queue` (ADR-0006 §9): его видит роль, которая входит в базу. Приемлемо — в базу входят владелец и сервисные роли.
+- **Проверка после применения** (SQL Editor):
+
+  ```sql
+  select n.nspname as schema, r.rolname as role,
+         has_schema_privilege(r.rolname, n.nspname, 'USAGE') as usage
+  from pg_namespace n cross join pg_roles r
+  where n.nspname in ('cron', 'vault', 'net') and r.rolname in ('anon', 'authenticated')
+  order by 1, 2;
+  ```
+
+  Ожидается `usage = false` для `cron` и `vault`; для `net` — `true` (см. выше).
