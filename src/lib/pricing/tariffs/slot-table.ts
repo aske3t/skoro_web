@@ -11,6 +11,13 @@ const schema = z.strictObject({
 
 export type SlotTableParams = z.output<typeof schema>;
 
+/** Неизвестный слаг — опечатка: без этой проверки клиент молча получил бы базовую цену. */
+function slotsKnown(params: SlotTableParams, slugs: readonly string[]): boolean {
+  const known = new Set(slugs);
+  const tables = [params.default, ...Object.values(params.byLocation ?? {})];
+  return tables.every((table) => Object.keys(table).every((slug) => known.has(slug)));
+}
+
 /**
  * Цена по слоту и точке (ADR-0006 §2).
  * Порядок поиска: точка × слот → `default` × слот → `delivery_slots.base_price`.
@@ -21,10 +28,7 @@ export const slotTable: TariffKind<SlotTableParams> = {
     const slot = context.slots.find((s) => s.slug === request.slotSlug);
     if (!slot) return null;
 
-    // Неизвестный слаг — опечатка: без этой проверки клиент молча получил бы базовую цену.
-    const known = new Set(context.slots.map((s) => s.slug));
-    const tables = [params.default, ...Object.values(params.byLocation ?? {})];
-    if (tables.some((table) => Object.keys(table).some((slug) => !known.has(slug)))) return null;
+    if (!slotsKnown(params, context.slots.map((s) => s.slug))) return null;
 
     const atLocation = request.locationId ? params.byLocation?.[request.locationId]?.[slot.slug] : undefined;
     const amount = atLocation ?? params.default[slot.slug] ?? slot.base_price;
@@ -35,5 +39,11 @@ export const slotTable: TariffKind<SlotTableParams> = {
       breakdown: [{ label: slot.label, amount }],
       pricingVersion: "slot_table/1",
     };
+  },
+  refsValid(params, refs) {
+    return (
+      slotsKnown(params, refs.slotSlugs) &&
+      Object.keys(params.byLocation ?? {}).every((id) => refs.locationIds.includes(id))
+    );
   },
 };

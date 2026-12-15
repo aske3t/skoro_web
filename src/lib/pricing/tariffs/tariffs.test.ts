@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quoteTariff } from "./index";
+import { isTariffValid, quoteTariff } from "./index";
 
 const CONTEXT = {
   optionName: "Доставка по городу",
@@ -115,5 +115,25 @@ describe("flat", () => {
 describe("registry", () => {
   it.each(["percent", "", "constructor", "__proto__"])("rejects an unknown kind: %s", (kind) => {
     expect(quoteTariff(kind, { price: 1 }, request("express"), CONTEXT)).toEqual(INVALID);
+  });
+});
+
+describe("isTariffValid", () => {
+  const refs = { slotSlugs: ["express", "slot_3h", "slot_day"], locationIds: [LOCATION] };
+
+  it("accepts what the pricing accepts", () => {
+    expect(isTariffValid("flat", { price: 200 }, refs)).toBe(true);
+    expect(isTariffValid("slot_table", { default: { express: 220 }, byLocation: { [LOCATION]: { express: 200 } } }, refs)).toBe(true);
+  });
+
+  it.each([
+    ["an unknown kind", "per_km", { price: 1 }],
+    ["a negative price", "flat", { price: -1 }],
+    ["an extra key", "flat", { price: 1, currency: "EUR" }],
+    ["an unknown slot", "slot_table", { default: { expres: 220 } }],
+    ["an unknown slot of a location", "slot_table", { default: {}, byLocation: { [LOCATION]: { expres: 1 } } }],
+    ["a location of another client", "slot_table", { default: {}, byLocation: { [OTHER_LOCATION]: { express: 1 } } }],
+  ])("rejects %s", (_, kind, params) => {
+    expect(isTariffValid(kind, params, refs)).toBe(false);
   });
 });

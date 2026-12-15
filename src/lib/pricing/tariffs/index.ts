@@ -1,18 +1,27 @@
 import { flat } from "./flat.ts";
 import { slotTable } from "./slot-table.ts";
-import type { TariffContext, TariffKind, TariffRequest, TariffResult } from "./types.ts";
+import type { TariffContext, TariffKind, TariffRefs, TariffRequest, TariffResult } from "./types.ts";
 
-export type { TariffContext, TariffRequest, TariffResult, TariffSlot } from "./types.ts";
+export type { TariffContext, TariffRefs, TariffRequest, TariffResult, TariffSlot } from "./types.ts";
 
-type Runner = (rawParams: unknown, request: TariffRequest, context: TariffContext) => TariffResult;
+type Runner = {
+  quote: (rawParams: unknown, request: TariffRequest, context: TariffContext) => TariffResult;
+  valid: (rawParams: unknown, refs: TariffRefs) => boolean;
+};
 
 function runner<P>(tariff: TariffKind<P>): Runner {
-  return (rawParams, request, context) => {
-    const parsed = tariff.schema.safeParse(rawParams);
-    if (!parsed.success) return { ok: false, code: "tariff_invalid" };
+  return {
+    quote(rawParams, request, context) {
+      const parsed = tariff.schema.safeParse(rawParams);
+      if (!parsed.success) return { ok: false, code: "tariff_invalid" };
 
-    const quote = tariff.quote(parsed.data, request, context);
-    return quote ? { ok: true, quote } : { ok: false, code: "tariff_invalid" };
+      const quote = tariff.quote(parsed.data, request, context);
+      return quote ? { ok: true, quote } : { ok: false, code: "tariff_invalid" };
+    },
+    valid(rawParams, refs) {
+      const parsed = tariff.schema.safeParse(rawParams);
+      return parsed.success && (tariff.refsValid?.(parsed.data, refs) ?? true);
+    },
   };
 }
 
@@ -32,6 +41,13 @@ export function quoteTariff(
   request: TariffRequest,
   context: TariffContext,
 ): TariffResult {
-  const run = TARIFFS.get(kind);
-  return run ? run(rawParams, request, context) : { ok: false, code: "tariff_invalid" };
+  return TARIFFS.get(kind)?.quote(rawParams, request, context) ?? { ok: false, code: "tariff_invalid" };
+}
+
+/**
+ * Проверка тарифа при сохранении в админке (ADR-0007 §3) — той же схемой, что и расчёт,
+ * плюс ссылки: слоты есть в БД, точки принадлежат клиенту.
+ */
+export function isTariffValid(kind: string, rawParams: unknown, refs: TariffRefs): boolean {
+  return TARIFFS.get(kind)?.valid(rawParams, refs) ?? false;
 }

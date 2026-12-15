@@ -17,8 +17,13 @@ export type TariffContext = {
 
 export type TariffResult = { ok: true; quote: Quote } | { ok: false; code: "tariff_invalid" };
 
+/** На что тариф может ссылаться при сохранении: слоты из БД и точки этого клиента. */
+export type TariffRefs = { slotSlugs: readonly string[]; locationIds: readonly string[] };
+
 /** Вид тарифа (ADR-0006 §2). `quote` — чистая функция; `null` значит, что параметры не подходят к данным. */
 export type TariffKind<P> = {
   schema: z.ZodType<P>;
   quote: (params: P, request: TariffRequest, context: TariffContext) => Quote | null;
+  /** Все слоты и точки из параметров существуют. Нет метода — параметры ни на что не ссылаются. */
+  refsValid?: (params: P, refs: TariffRefs) => boolean;
 };
