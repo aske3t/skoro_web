@@ -1,0 +1,32 @@
+// Без zod: модуль импортируют страницы админки, схемы живут в schema.ts и option.ts.
+import { COMPANY_NAME_MAX, NAME_MAX } from "../leads/constants.ts";
+
+// Лимиты совпадают с check-ограничениями в миграции client_options.
+export const CLIENT_NAME_MAX = COMPANY_NAME_MAX;
+export const CONTACT_NAME_MAX = NAME_MAX;
+export const LOCATION_NAME_MAX = 200;
+
+export const CLIENT_PAYMENT_METHODS = ["invoice", "cash"] as const;
+export const TARIFF_KINDS = ["slot_table", "flat"] as const;
+export type TariffKindName = (typeof TARIFF_KINDS)[number];
+
+/** Опция, с которой создаётся клиент (ADR-0007 §3): пока одна общая в каталоге. */
+export const DEFAULT_OPTION_SLUG = "city_delivery";
+export const DEFAULT_OPTION_FORM_KIND = "city_delivery";
+
+/** Ответы Server Actions админки. Тексты живут в компонентах. */
+export type ClientAdminErrorCode =
+  | "unauthorized" // `initData` не прошёл проверку
+  | "forbidden" // вошёл не админ
+  | "validation" // вместе с `fieldErrors`
+  | "conflict" // строку уже изменил другой админ
+  | "not_found"
+  | "lead_already_linked"
+  | "lead_not_question"
+  | "tariff_invalid"
+  | "server_error";
+
+export type ClientFieldErrorCode = "required" | "invalid" | "too_long";
+
+/** Ключ — путь к полю через точку: `client.ico`, `contacts.0.phone`, `option.prices.express`. */
+export type ClientFieldErrors = Record<string, ClientFieldErrorCode>;

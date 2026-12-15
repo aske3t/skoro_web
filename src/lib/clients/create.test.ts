@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import { buildCreatePayload, createErrorCode, parseNewClient } from "./create";
+
+const CLIENT = "00000000-0000-4000-8000-000000000001";
+const LEAD = "00000000-0000-4000-8000-000000000002";
+const POINT = "00000000-0000-4000-8000-000000000003";
+const SLOTS = ["express", "slot_day"];
+
+const form = (over = {}) => ({
+  id: CLIENT,
+  leadId: LEAD,
+  client: { type: "company", name: "Клиент А", ico: "27074358", email: "", phone: "", defaultPaymentMethod: "invoice" },
+  contacts: [
+    { name: "Анна", phone: "777 000 111", email: "anna@example.test" },
+    { name: "Борис", phone: "777 000 222", email: "" },
+  ],
+  locations: [{ id: POINT, name: "Склад", address: "Brno 1", latitude: 49.19, longitude: 16.6, contactName: "", contactPhone: "" }],
+  option: {
+    tariffKind: "slot_table",
+    prices: { express: "220", slot_day: "140" },
+    locationPrices: { [POINT]: { express: "200" } },
+    pickupLocationId: POINT,
+  },
+  ...over,
+});
+
+const payloadOf = (raw: unknown) => {
+  const parsed = parseNewClient(raw, SLOTS);
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.fieldErrors));
+  return buildCreatePayload(parsed.data, 42);
+};
+
+describe("buildCreatePayload", () => {
+  it("matches the keys admin_create_client reads", () => {
+    expect(payloadOf(form())).toEqual({
+      client: {
+        id: CLIENT,
+        type: "company",
+        name: "Клиент А",
+        ico: "27074358",
+        email: null,
+        phone: null,
+        default_payment_method: "invoice",
+      },
+      contacts: [
+        { name: "Анна", phone: "+420777000111", email: "anna@example.test" },
+        { name: "Борис", phone: "+420777000222", email: null },
+      ],
+      locations: [
+        { id: POINT, name: "Склад", address: "Brno 1", latitude: 49.19, longitude: 16.6, contact_name: null, contact_phone: null },
+      ],
+      option: {
+        slug: "city_delivery",
+        tariff_kind: "slot_table",
+        tariff_params: { default: { express: 220, slot_day: 140 }, byLocation: { [POINT]: { express: 200 } } },
+        form_defaults: { pickupLocationId: POINT },
+      },
+      lead_id: LEAD,
+      created_by_tg_id: 42,
+    });
+  });
+
+  it("works without a lead and without locations", () => {
+    const payload = payloadOf(form({ leadId: undefined, locations: [], option: { tariffKind: "flat", price: "200" } }));
+    expect(payload).toMatchObject({ lead_id: null, locations: [], option: { tariff_params: { price: 200 }, form_defaults: {} } });
+  });
+
+  it("ignores fields the form must not set", () => {
+    const payload = payloadOf(form({ created_by_tg_id: 1, client: { ...form().client, status: "blocked" } }));
+    expect(payload.created_by_tg_id).toBe(42);
+    expect(payload.client).not.toHaveProperty("status");
+  });
+});
+
+describe("parseNewClient", () => {
+  it("returns data and tariff errors together, by field path", () => {
+    const result = parseNewClient(
+      form({
+        client: { ...form().client, ico: "" },
+        contacts: [form().contacts[0], { name: "Борис", phone: "1", email: "" }],
+        option: { tariffKind: "slot_table", prices: { express: "220" } },
+      }),
+      SLOTS,
+    );
+    expect(result).toEqual({
+      ok: false,
+      fieldErrors: { "client.ico": "required", "contacts.1.phone": "invalid", "option.prices.slot_day": "required" },
+    });
+  });
+
+  it("requires a contact and an option", () => {
+    expect(parseNewClient(form({ contacts: [] }), SLOTS)).toEqual({ ok: false, fieldErrors: { contacts: "required" } });
+    expect(parseNewClient(form({ option: undefined }), SLOTS)).toEqual({ ok: false, fieldErrors: { option: "invalid" } });
+  });
+
+  it("does not let the tariff refer to a location that is not in the form", () => {
+    expect(parseNewClient(form({ locations: [] }), SLOTS)).toEqual({
+      ok: false,
+      fieldErrors: { "option.pickupLocationId": "invalid" },
+    });
+  });
+
+  it.each([null, undefined, "text", 5, [], { contacts: "x", locations: [null, 1], option: [] }])("survives %j", (raw) => {
+    expect(parseNewClient(raw, SLOTS).ok).toBe(false);
+  });
+});
+
+describe("createErrorCode", () => {
+  it.each([
+    ["lead_already_linked", "lead_already_linked"],
+    ["lead_not_question", "lead_not_question"],
+    ["lead_not_found", "not_found"],
+    ["option_unavailable", "server_error"],
+    ["constructor", "server_error"],
+    ['new row for relation "clients" violates check constraint', "server_error"],
+  ])("%s → %s", (message, code) => {
+    expect(createErrorCode({ message })).toBe(code);
+  });
+});

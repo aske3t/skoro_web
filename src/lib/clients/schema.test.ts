@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { fieldErrorsOf } from "./field-errors";
+import { clientSchema, contactSchema, locationSchema } from "./schema";
+
+const company = (over = {}) => ({
+  type: "company",
+  name: "Клиент А",
+  ico: "27074358",
+  email: "",
+  phone: "",
+  defaultPaymentMethod: "invoice",
+  ...over,
+});
+const errorsOf = (schema: { safeParse: (v: unknown) => { success: boolean; error?: unknown } }, value: unknown) => {
+  const result = schema.safeParse(value);
+  return result.success ? null : fieldErrorsOf(result.error as never);
+};
+
+describe("clientSchema", () => {
+  it("normalizes a company like the lead form does", () => {
+    expect(clientSchema.parse(company({ name: "  Клиент А ", ico: "270 74 358", email: " INFO@Example.test ", phone: "0777 123 456" }))).toEqual({
+      type: "company",
+      name: "Клиент А",
+      ico: "27074358",
+      email: "info@example.test",
+      phone: "+420777123456",
+      defaultPaymentMethod: "invoice",
+    });
+  });
+
+  it("keeps empty email and phone as null", () => {
+    expect(clientSchema.parse(company())).toMatchObject({ email: null, phone: null });
+  });
+
+  it.each([
+    ["", "required"],
+    ["   ", "required"],
+    ["123", "invalid"],
+    ["27074359", "invalid"], // неверная контрольная цифра
+  ])("company IČO %j → %s", (ico, code) => {
+    expect(errorsOf(clientSchema, company({ ico }))).toEqual({ ico: code });
+  });
+
+  it("drops the IČO of a person", () => {
+    expect(clientSchema.parse(company({ type: "person", ico: "что угодно" }))).toMatchObject({ type: "person", ico: null });
+    expect(clientSchema.parse(company({ type: "person", ico: undefined }))).toMatchObject({ ico: null });
+  });
+
+  it("reports every invalid field at once", () => {
+    expect(
+      errorsOf(clientSchema, company({ name: "", ico: "", email: "не почта", phone: "12", defaultPaymentMethod: "card" })),
+    ).toEqual({ name: "required", ico: "required", email: "invalid", phone: "invalid", defaultPaymentMethod: "invalid" });
+  });
+
+  it("rejects an unknown type and a long name", () => {
+    expect(errorsOf(clientSchema, company({ type: "ngo" }))).toEqual({ type: "invalid" });
+    expect(errorsOf(clientSchema, company({ name: "я".repeat(301) }))).toEqual({ name: "too_long" });
+  });
+});
+
+describe("contactSchema", () => {
+  it("requires a name and a phone, but not an email", () => {
+    expect(contactSchema.parse({ name: "Анна", phone: "+380 50 123 45 67" })).toEqual({
+      name: "Анна",
+      phone: "+380501234567",
+      email: null,
+    });
+    expect(errorsOf(contactSchema, { name: "", phone: "", email: "" })).toEqual({ name: "required", phone: "required" });
+    expect(errorsOf(contactSchema, {})).toEqual({ name: "required", phone: "required" });
+  });
+});
+
+describe("locationSchema", () => {
+  const location = (over = {}) => ({ name: "Склад", address: "Brno 1", latitude: 49.19, longitude: 16.6, ...over });
+
+  it("keeps the coordinates of a suggested address", () => {
+    expect(locationSchema.parse(location())).toEqual({
+      name: "Склад",
+      address: "Brno 1",
+      latitude: 49.19,
+      longitude: 16.6,
+      contactName: null,
+      contactPhone: null,
+    });
+  });
+
+  it.each([
+    ["no coordinates", { latitude: undefined, longitude: undefined }],
+    ["half of the pair", { longitude: null }],
+    ["out of range", { latitude: 491.9 }],
+    ["not numbers", { latitude: "49.19", longitude: "16.6" }],
+    ["NaN", { latitude: Number.NaN }],
+  ])("saves the address without coordinates: %s", (_, over) => {
+    expect(locationSchema.parse(location(over))).toMatchObject({ address: "Brno 1", latitude: null, longitude: null });
+  });
+
+  it("checks the fields a person fills in", () => {
+    expect(errorsOf(locationSchema, location({ name: "", address: "", contactPhone: "1" }))).toEqual({
+      name: "required",
+      address: "required",
+      contactPhone: "invalid",
+    });
+  });
+});
