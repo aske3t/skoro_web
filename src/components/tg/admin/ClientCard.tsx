@@ -1,0 +1,155 @@
+"use client";
+
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { loadClient } from "@/lib/clients/actions";
+import type { ClientCardData, OptionView, TariffLine } from "@/lib/clients/view";
+import { AdminError, useAdminData } from "./AdminShell";
+import { CLIENT_STATUS_LABEL, CONTACT_STATUS_LABEL, PAYMENT_LABEL, TYPE_LABEL } from "./labels";
+import { cardClass, focusClass, Hint, hintClass, linkClass, Section, StatusMark } from "./ui";
+
+/** Карточка клиента. Пока только просмотр: правка — шаг 4 (docs/tasks/client-admin.md). */
+export function ClientCard({ clientId }: { clientId: string }) {
+  const state = useAdminData(loadClient, clientId);
+  return (
+    <>
+      <Link href="/tg/admin/clients" className={`mb-3 inline-block rounded py-1 text-[15px] ${linkClass} ${focusClass}`}>
+        ← Все клиенты
+      </Link>
+      {!state && <Hint>Загружаем…</Hint>}
+      {state?.status === "error" && <AdminError code={state.code} />}
+      {state?.status === "ok" && <Card client={state.client} />}
+    </>
+  );
+}
+
+function Card({ client }: { client: ClientCardData }) {
+  return (
+    <>
+      <header>
+        <h1 className="break-words text-xl font-semibold">{client.name}</h1>
+        <p className={`mt-0.5 text-sm ${hintClass}`}>{TYPE_LABEL[client.type] ?? client.type}</p>
+        {client.status !== "active" && <StatusMark>{CLIENT_STATUS_LABEL[client.status] ?? client.status}</StatusMark>}
+      </header>
+
+      <Section title="Данные">
+        <dl className={`divide-y divide-[var(--tg-theme-section-separator-color,rgba(127,127,127,0.25))] px-4 ${cardClass}`}>
+          {client.ico && <Row label="IČO">{client.ico}</Row>}
+          <Row label="Телефон">{client.phone && <Phone value={client.phone} />}</Row>
+          <Row label="Email">{client.email}</Row>
+          <Row label="Расчёт">{PAYMENT_LABEL[client.paymentMethod] ?? client.paymentMethod}</Row>
+        </dl>
+      </Section>
+
+      <Section title="Контакты">
+        <Items empty="Контактов нет: войти в бот и заказать некому.">
+          {client.contacts.map((contact) => (
+            <li key={contact.id} className={`px-4 py-3 ${cardClass}`}>
+              <Title name={contact.name} mark={contact.status !== "active" && (CONTACT_STATUS_LABEL[contact.status] ?? contact.status)} />
+              {contact.phone && <p className="text-[15px]"><Phone value={contact.phone} /></p>}
+              <p className="break-words text-[15px]">{contact.email ?? <span className={hintClass}>Нет email: письма о статусах не придут</span>}</p>
+              <p className={`mt-1 text-sm ${hintClass}`}>{contact.telegramLinked ? "Telegram подключён" : "Telegram не подключён"}</p>
+            </li>
+          ))}
+        </Items>
+      </Section>
+
+      <Section title="Точки">
+        <Items empty="Точек нет: адрес забора клиент вводит сам.">
+          {client.locations.map((location) => (
+            <li key={location.id} className={`px-4 py-3 ${cardClass}`}>
+              <Title name={location.name} mark={!location.active && "Отключена"} />
+              <p className="break-words text-[15px]">{location.address}</p>
+              {(location.contactName || location.contactPhone) && (
+                <p className={`mt-1 text-sm ${hintClass}`}>
+                  {location.contactName}
+                  {location.contactName && location.contactPhone && ", "}
+                  {location.contactPhone && <Phone value={location.contactPhone} />}
+                </p>
+              )}
+            </li>
+          ))}
+        </Items>
+      </Section>
+
+      <Section title="Услуги и тарифы">
+        <Items empty="Услуг нет: заказать клиент не сможет.">
+          {client.options.map((option) => (
+            <Option key={option.id} option={option} />
+          ))}
+        </Items>
+      </Section>
+    </>
+  );
+}
+
+function Option({ option }: { option: OptionView }) {
+  const { tariff } = option;
+  return (
+    <li className={`px-4 py-3 ${cardClass}`}>
+      <Title name={option.name} mark={!option.active && "Отключена"} />
+      {tariff.valid ? (
+        <>
+          <Prices lines={tariff.lines} />
+          {tariff.byLocation.map(({ location, lines }) => (
+            <div key={location} className="mt-3">
+              <p className={`break-words text-sm ${hintClass}`}>{location}</p>
+              <Prices lines={lines} />
+            </div>
+          ))}
+        </>
+      ) : (
+        <p className="mt-1 text-[15px]">
+          <StatusMark>Тариф заполнен с ошибкой: заказать клиент не сможет.</StatusMark>
+        </p>
+      )}
+      {option.pickup && <p className={`mt-3 break-words text-sm ${hintClass}`}>Забор по умолчанию: {option.pickup}</p>}
+    </li>
+  );
+}
+
+function Prices({ lines }: { lines: TariffLine[] }) {
+  return (
+    <dl className="mt-1 text-[15px]">
+      {lines.map((line) => (
+        <div key={line.label} className="flex justify-between gap-3 py-0.5">
+          <dt>
+            {line.label}
+            {line.base && <span className={hintClass}> · базовая</span>}
+          </dt>
+          <dd className="whitespace-nowrap tabular-nums">{line.price} Kč</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-4 py-3 text-[15px]">
+      <dt className={hintClass}>{label}</dt>
+      <dd className="min-w-0 break-words text-right">{children || "—"}</dd>
+    </div>
+  );
+}
+
+function Title({ name, mark }: { name: string; mark: string | false }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <h3 className="min-w-0 break-words font-medium">{name}</h3>
+      {mark && <StatusMark>{mark}</StatusMark>}
+    </div>
+  );
+}
+
+function Items({ children, empty }: { children: ReactNode[]; empty: string }) {
+  return children.length > 0 ? <ul className="space-y-2">{children}</ul> : <Hint>{empty}</Hint>;
+}
+
+function Phone({ value }: { value: string }) {
+  return (
+    <a href={`tel:${value}`} className={linkClass}>
+      {value}
+    </a>
+  );
+}
