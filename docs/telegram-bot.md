@@ -56,6 +56,7 @@ Route Handler (runtime `nodejs`), вызывая grammY `webhookCallback`.
 | `src/lib/telegram/client/texts.ts` | Тексты и клавиатуры клиентского бота (черновики для владельца) |
 | `src/app/api/telegram/client/route.ts` | Route handler вебхука: проверка `TELEGRAM_CLIENT_WEBHOOK_SECRET` → `webhookCallback` |
 | `src/lib/telegram/invite-handlers.ts`, `invite-callback.ts` | `/invite` и его кнопки в служебном боте. Регистрируются до кнопок заявок |
+| `src/lib/telegram/client-admin-command.ts` | `/client` служебного бота: кнопки Mini App админки клиентов |
 | `src/lib/telegram/contacts.ts` | Запросы к `client_contacts`: список, приглашение, вход, отвязка, поиск контакта (общий) |
 | `src/lib/telegram/invite.ts`, `init-data.ts` | Токены приглашений и проверка `initData` Mini App (общие) |
 | `src/lib/telegram/telegram-users.ts` | Запись `telegram_users` на каждое личное обновление; сбой не мешает ответу (общий) |
@@ -67,6 +68,8 @@ Route Handler (runtime `nodejs`), вызывая grammY `webhookCallback`.
 | `src/lib/telegram/callback-answer.ts` | Ответ на нажатие кнопки, не прерывающий обработку (общий) |
 | `src/app/tg/actions.ts` | Server Actions Mini App: проверка `initData`, данные формы, превью цены, заказ |
 | `src/components/tg/` | Mini App: оболочка со скриптом Telegram, форма `city_delivery`, свои типы WebApp |
+| `src/lib/clients/` | Админка клиентов: `with-admin.ts` (проверка админа и доступ к БД), `actions.ts` (Server Actions), `queries.ts` (чтение), схемы и создание |
+| `src/app/tg/admin/`, `src/components/tg/admin/` | Страницы админки клиентов: каркас без данных, список, карточка |
 | `src/lib/orders/place-order.ts` | Логика заказа и превью цены, без Telegram |
 | `src/lib/telegram/bot-kind.ts` | Виды ботов, их маршруты и имена секретов, разбор `--bot` (общий) |
 | `src/lib/telegram/app-url.ts` | Адрес вебхука из `APP_URL`, маскировка адреса для вывода (общий) |
@@ -80,9 +83,11 @@ Route Handler (runtime `nodejs`), вызывая grammY `webhookCallback`.
 | `/start` | любой | приветствие |
 | `/help` | любой | список команд |
 | `/orders` | любой | заглушка: «Список заказов появится позже» |
+| `/client` | только админ, в личке | кнопки Mini App: «👥 Клиенты» и «➕ Новый клиент» (форма — шаг 3) |
 | `/invite` | только админ, в личке | контакты кнопками: новая ссылка-приглашение или «Отвязать» |
 
-`/start`, `/help`, `/orders` доступны всем и ничего не меняют. `/invite` в меню видят только админы: `npm run bot:commands -- --bot service`.
+`/start`, `/help`, `/orders` доступны всем и ничего не меняют. `/client` и `/invite` в меню видят только админы: `npm run bot:commands -- --bot service`.
+В группе `/client` отвечает подсказкой написать в личку: кнопку `web_app` Telegram принимает только там.
 
 ## Клиентский бот: вход и меню
 
@@ -161,6 +166,27 @@ Route Handler (runtime `nodejs`), вызывая grammY `webhookCallback`.
 - **Под карточкой** — строка на каждый канал: «💬 Клиенту сообщено в Telegram» / «⚠️ Сообщение клиенту в Telegram не доставлено» / «💬 Клиент не подключён к боту…» и «📧 Клиенту отправлено письмо» / «⚠️ Письмо клиенту не отправлено» / «📧 У контакта нет email…».
 - **Повтор:** если хотя бы один канал не дошёл, кнопка «🔁 Повторить уведомление клиенту» (`order:notify:<uuid>`). Досылается только недошедшее и только о текущем статусе: устаревшее («принят» после «доставлен») не уходит.
 
+## Админка клиентов (Mini App служебного бота)
+
+Страницы `/tg/admin/*` ([ADR-0007](architecture/adr/0007-client-admin-mini-app.md), план — [client-admin](tasks/client-admin.md)). Сейчас только просмотр: создание — шаг 3, правка — шаг 4.
+
+| Страница | Что на ней |
+|---|---|
+| `/tg/admin` | Вход по прямой ссылке. По подписанному `start_param` (`lead_<uuid>`) ведёт на форму из заявки или на уже созданного из неё клиента, без него — в список |
+| `/tg/admin/clients` | Список: название, тип, IČO, статус, число контактов; поиск по названию (без учёта регистра и диакритики) и IČO |
+| `/tg/admin/clients/[id]` | Карточка: данные, контакты, точки, услуги и тарифы. Тариф, с которым нельзя заказать, показан ошибкой, а не ценой |
+| `/tg/admin/clients/new` | Заглушка до шага 3 |
+
+**Доступ.** Граница одна — сервер; кнопки в боте и каркас страниц данные не защищают.
+
+- Страница отдаёт пустой каркас: `noindex`, `no-store`, без данных. Данные приходят из Server Actions (`src/lib/clients/actions.ts`), каждый получает `initData`.
+- Каждый action целиком выполняется внутри `withAdmin`: подпись токеном **служебного** бота, свежесть 24 часа, id в `TELEGRAM_ADMIN_IDS`. Клиент БД создаётся только после проверки и приходит в обработчик аргументом.
+- `initData` клиентского бота не подходит: подпись другим токеном. Курьер и посторонний получают «Недостаточно прав». Вне Telegram — «Откройте клиентов через служебного бота».
+- Админа убрали из `TELEGRAM_ADMIN_IDS` — доступ пропадает со следующим запросом после Redeploy: сессий и cookie нет.
+- Telegram id контакта и хэш приглашения в браузер не уходят, только «Telegram подключён / не подключён».
+- Поиск идёт в браузере: имя клиента не попадает ни в адрес, ни в логи. От ошибки БД в лог пишется только код.
+- Тест `src/lib/clients/actions.test.ts` перебирает **все** экспорты `actions.ts` и требует отказа постороннему до обращения к БД. Новый action без `withAdmin` тест уронит.
+
 ## Кнопки под заявкой
 
 Уведомление о заявке с сайта уходит в группу (`TELEGRAM_CHAT_ID`). В заголовке указан тип: «Доставка» или «Вопрос». Для доставки в сообщении есть адрес забора, адрес доставки, телефон получателя и способ оплаты; фото, если оно приложено, приходит следующим сообщением — ответом на заявку (`sendPhoto`, `file_id` не сохраняется). Две кнопки есть **только у заявок на доставку** (`kind = delivery`); вопросы приходят без кнопок.
@@ -191,7 +217,7 @@ Route Handler (runtime `nodejs`), вызывая grammY `webhookCallback`.
 | `TELEGRAM_CLIENT_BOT_TOKEN` | `client/bot.ts` | токен клиентского бота |
 | `TELEGRAM_CLIENT_WEBHOOK_SECRET` | `client/route.ts` | секрет клиентского бота; вебхук с секретом другого бота получает 401 |
 | `TELEGRAM_CLIENT_BOT_USERNAME` | с шага 3 | имя клиентского бота для ссылок-приглашений |
-| `APP_URL` | `scripts/telegram-set-webhook.mts`, с шага 4 — кнопки Mini App | адрес сайта; на Preview — с параметрами обхода защиты (ADR-0006 §8) |
+| `APP_URL` | `scripts/telegram-set-webhook.mts`, `bot.ts`, с шага 4 — кнопки Mini App обоих ботов | адрес сайта; на Preview — с параметрами обхода защиты (ADR-0006 §8) |
 | `RESEND_API_KEY` | `email/resend.ts` | ключ Resend (Sending access, домен `notify.skorouvas.cz`) |
 | `EMAIL_FROM` | `email/resend.ts` | `SKORO u vás <noreply@notify.skorouvas.cz>` |
 | `EMAIL_REPLY_TO` | `email/resend.ts` | `skorodelivery@gmail.com` — куда приходят ответы клиентов |
@@ -340,3 +366,6 @@ Telegram проходит через Protection Bypass for Automation: секр�
   (`escalated_at`) и сообщает о них в чат админов; принятие такого заказа — «принят: Имя» туда же.
 - **Шаг 5.3, часть В (2026-12-15).** Отмена заказа клиентом в «📋 Мои заказы» с подтверждением; правило
   «не экспресс и больше 60 минут» проверяется при показе и заново при «Да».
+- **Админка клиентов, шаг 2 (2026-12-15).** `/client` в служебном боте, страницы `/tg/admin/*`: вход, список с
+  поиском, карточка для просмотра. Доступ — `withAdmin` в каждом Server Action. Миграций нет.
+  Проверка владельцем на dev-боте — см. [STATE.md](STATE.md).
