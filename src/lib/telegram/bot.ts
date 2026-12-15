@@ -6,6 +6,8 @@ import { findDeclineByPrompt, recordDecline, saveDeclinePrompt, saveDeclineReaso
 import { applyOrderAction, loadOrderView } from "../orders/status.ts";
 import { createAdminClient } from "../supabase/admin.ts";
 import { TELEGRAM_CLIENT_OPTIONS } from "./api-config.ts";
+import { buildAppUrl } from "./app-url.ts";
+import { registerClientAdminCommand } from "./client-admin-command.ts";
 import { registerCommands } from "./commands.ts";
 import { registerDeclineReplies } from "./decline-replies.ts";
 import { createInvite, listInviteContacts, unlinkContact } from "./contacts.ts";
@@ -30,6 +32,12 @@ export function createBot(): Bot {
   const bot = new Bot(token, { client: TELEGRAM_CLIENT_OPTIONS });
   registerUserTracking(bot, (user) => touchTelegramUser(createAdminClient(), user));
   registerCommands(bot);
+  registerClientAdminCommand(bot, {
+    adminUrl: (path) => {
+      const appUrl = process.env.APP_URL;
+      return appUrl ? buildAppUrl(appUrl, path) : null;
+    },
+  });
   // До кнопок заявок: те отвечают на все нажатия, которых не обработали раньше.
   registerInviteHandlers(bot, {
     listContacts: () => listInviteContacts(createAdminClient()),

@@ -16,8 +16,11 @@ const COMMANDS: Record<BotKind, Command[]> = {
   ],
 };
 
-// `/invite` видят только админы служебного бота, в своей личке (ADR-0006 §5).
-const ADMIN_COMMANDS: Command[] = [{ command: "invite", description: "Приглашения клиентов" }];
+// `/client` и `/invite` видят только админы служебного бота, в своей личке (ADR-0007 §1, ADR-0006 §5).
+const ADMIN_COMMANDS: Command[] = [
+  { command: "client", description: "Клиенты" },
+  { command: "invite", description: "Приглашения клиентов" },
+];
 
 async function main() {
   const { kind, bot } = selectBot(process.argv.slice(2));
