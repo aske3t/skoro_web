@@ -34,7 +34,7 @@ npx supabase db push --db-url "$DB_URL"
 
 ## 3. Адрес и секрет в Vault
 
-Supabase → SQL Editor. Подставь значения только здесь, в файл их не записывай:
+Supabase → SQL Editor. Подставь значения только здесь, в файл их не записывай. Значение пишется **без** `<` и `>` — это пометка «вставь сюда»; одинарные кавычки остаются. Адрес — одной строкой, без переносов:
 
 ```sql
 select vault.create_secret('<CRON_SECRET из п. 1>', 'cron_secret');
@@ -78,9 +78,9 @@ limit 5;
 
 | Что видно | Причина |
 |---|---|
-| `401` | `CRON_SECRET` в Vault и в Vercel различаются, или после записи в Vercel не было Redeploy |
 | `503` | `CRON_SECRET` не задан в Vercel для этой сборки |
-| `302` или HTML страницы входа Vercel | В `orders_cron_url` нет верного `x-vercel-protection-bypass` |
+| `401` с `"Protected deployment"` в ответе (или `302` на страницу входа) | Запрос не прошёл защиту Vercel: в `orders_cron_url` нет верного `x-vercel-protection-bypass` |
+| `401` с пустым ответом | Защиту прошёл, но `CRON_SECRET` в Vault и в Vercel различаются (частая причина — значение записано вместе с `<>`). Значение Secret в Vercel не посмотреть: задай новое в обоих местах и сделай Redeploy |
 | `error_msg` про таймаут | Сборка не отвечает за 10 с — смотри логи Vercel, строки `[sweep]` |
 | Ответов нет вовсе | Нет секретов в Vault: задача тихо ничего не делает |
 
