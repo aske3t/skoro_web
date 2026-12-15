@@ -1,28 +1,24 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { ContentPage } from "@/components/layout/ContentPage";
-import { isPersonalDraft, personalHref, personalPages } from "@/lib/personal";
+import { isPersonalDraft, isPersonalSectionPublished, PERSONAL_LEAD, personalHref, personalPages } from "@/lib/personal";
 
-// Вход в версию сайта для частных клиентов (P-42): список подстраниц.
-// TODO(владелец): вводный текст.
-const LEAD = "";
-
-export const metadata: Metadata = {
-  title: "Для физлиц — Skoro",
-  robots: !LEAD || personalPages.some(isPersonalDraft) ? { index: false } : undefined,
-};
+// Вход в версию сайта для частных клиентов (P-42): список готовых подстраниц. Пока раздел — шаблон, 404.
+export const metadata: Metadata = { title: "Для физлиц — Skoro" };
 
 export default function PersonalPage() {
+  if (!isPersonalSectionPublished()) notFound();
   return (
     <ContentPage
       backHref="/"
       backLabel="На главную"
       title="Для физлиц"
-      lead={LEAD || "[Вводный текст для частных клиентов — текст владельца]"}
+      lead={PERSONAL_LEAD}
     >
       <ul className="mt-12 max-w-2xl divide-y divide-hairline border-y border-hairline">
-        {personalPages.map(p => (
+        {personalPages.filter(p => !isPersonalDraft(p)).map(p => (
           <li key={p.slug}>
             <Link
               href={personalHref(p.slug)}
