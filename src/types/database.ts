@@ -45,6 +45,8 @@ export type Database = {
           phone: string | null
           status: string
           telegram_user_id: number | null
+          updated_at: string
+          updated_by_tg_id: number | null
         }
         ComputedFields: never
         Insert: {
@@ -58,6 +60,8 @@ export type Database = {
           phone?: string | null
           status?: string
           telegram_user_id?: number | null
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Update: {
           client_id?: string
@@ -70,6 +74,8 @@ export type Database = {
           phone?: string | null
           status?: string
           telegram_user_id?: number | null
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Relationships: [
           {
@@ -83,6 +89,7 @@ export type Database = {
       }
       client_locations: {
         Row: {
+          active: boolean
           address: string
           client_id: string
           contact_name: string | null
@@ -92,9 +99,12 @@ export type Database = {
           latitude: number | null
           longitude: number | null
           name: string
+          updated_at: string
+          updated_by_tg_id: number | null
         }
         ComputedFields: never
         Insert: {
+          active?: boolean
           address: string
           client_id: string
           contact_name?: string | null
@@ -104,8 +114,11 @@ export type Database = {
           latitude?: number | null
           longitude?: number | null
           name: string
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Update: {
+          active?: boolean
           address?: string
           client_id?: string
           contact_name?: string | null
@@ -115,6 +128,8 @@ export type Database = {
           latitude?: number | null
           longitude?: number | null
           name?: string
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Relationships: [
           {
@@ -138,6 +153,8 @@ export type Database = {
           option_id: string
           tariff_kind: string
           tariff_params: NonNullable<Json>
+          updated_at: string
+          updated_by_tg_id: number | null
         }
         ComputedFields: never
         Insert: {
@@ -151,6 +168,8 @@ export type Database = {
           option_id: string
           tariff_kind: string
           tariff_params: NonNullable<Json>
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Update: {
           active?: boolean
@@ -163,6 +182,8 @@ export type Database = {
           option_id?: string
           tariff_kind?: string
           tariff_params?: NonNullable<Json>
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Relationships: [
           {
@@ -184,6 +205,7 @@ export type Database = {
       clients: {
         Row: {
           created_at: string
+          created_by_tg_id: number | null
           default_payment_method: string
           email: string | null
           ico: string | null
@@ -192,10 +214,13 @@ export type Database = {
           phone: string | null
           status: string
           type: string
+          updated_at: string
+          updated_by_tg_id: number | null
         }
         ComputedFields: never
         Insert: {
           created_at?: string
+          created_by_tg_id?: number | null
           default_payment_method?: string
           email?: string | null
           ico?: string | null
@@ -204,9 +229,12 @@ export type Database = {
           phone?: string | null
           status?: string
           type: string
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Update: {
           created_at?: string
+          created_by_tg_id?: number | null
           default_payment_method?: string
           email?: string | null
           ico?: string | null
@@ -215,6 +243,8 @@ export type Database = {
           phone?: string | null
           status?: string
           type?: string
+          updated_at?: string
+          updated_by_tg_id?: number | null
         }
         Relationships: []
       }
@@ -251,6 +281,7 @@ export type Database = {
       }
       leads: {
         Row: {
+          client_id: string | null
           client_notified_at: string | null
           company_name: string | null
           created_at: string
@@ -276,10 +307,13 @@ export type Database = {
           recipient_name: string | null
           recipient_phone: string | null
           status: string
+          tg_chat_id: number | null
+          tg_message_id: number | null
           utm: Json | null
         }
         ComputedFields: never
         Insert: {
+          client_id?: string | null
           client_notified_at?: string | null
           company_name?: string | null
           created_at?: string
@@ -305,9 +339,12 @@ export type Database = {
           recipient_name?: string | null
           recipient_phone?: string | null
           status?: string
+          tg_chat_id?: number | null
+          tg_message_id?: number | null
           utm?: Json | null
         }
         Update: {
+          client_id?: string | null
           client_notified_at?: string | null
           company_name?: string | null
           created_at?: string
@@ -333,9 +370,19 @@ export type Database = {
           recipient_name?: string | null
           recipient_phone?: string | null
           status?: string
+          tg_chat_id?: number | null
+          tg_message_id?: number | null
           utm?: Json | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "leads_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       newsletter_subscribers: {
         Row: {
@@ -920,6 +967,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_create_client: { Args: { p: Json }; Returns: string }
       create_option_order: {
         Args: {
           p_client_option_id: string
