@@ -11,7 +11,7 @@ import { registerDeclineReplies } from "./decline-replies.ts";
 import { createInvite, listInviteContacts, unlinkContact } from "./contacts.ts";
 import { registerInviteHandlers } from "./invite-handlers.ts";
 import { registerLeadCallbacks } from "./lead-callbacks.ts";
-import { reportDecline, reportLateReason } from "./order-admin.ts";
+import { reportDecline, reportEscalationAccepted, reportLateReason } from "./order-admin.ts";
 import { registerOrderCallbacks } from "./order-callbacks.ts";
 import { notifyClientAboutOrder } from "./order-notify.ts";
 import { telegramErrorText } from "./telegram-errors.ts";
@@ -45,6 +45,7 @@ export function createBot(): Bot {
     loadNotifications: (orderId) => listNotifications(createAdminClient(), "order", orderId),
     decline: (orderId, courier) => recordDecline(createAdminClient(), orderId, courier),
     saveDeclinePrompt: (orderId, courierTgId, prompt) => saveDeclinePrompt(createAdminClient(), orderId, courierTgId, prompt),
+    reportEscalationAccepted: (order) => reportEscalationAccepted(createAdminClient(), order),
   });
   registerDeclineReplies(bot, {
     findDecline: (chatId, messageId) => findDeclineByPrompt(createAdminClient(), chatId, messageId),

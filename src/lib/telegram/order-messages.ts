@@ -90,6 +90,7 @@ export function orderStatusNotes(order: OrderView): string[] {
     const why = decline.reason ? ` — ${escapeHtml(clip(decline.reason))}` : " — причина не указана";
     notes.push(`🙅 Отказался: ${escapeHtml(decline.courierName)}${why}`);
   }
+  if (order.escalatedAt) notes.push(`⏰ Передан менеджеру · ${at(order.escalatedAt)}`);
   if (order.acceptedAt) {
     const acceptedBy = order.acceptedByName ? `: <b>${escapeHtml(order.acceptedByName)}</b>` : by("in_progress");
     notes.push(`✅ Принял${acceptedBy} · ${at(order.acceptedAt)}`);

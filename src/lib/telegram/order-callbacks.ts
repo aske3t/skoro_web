@@ -26,6 +26,8 @@ export type OrderCallbackDeps = {
   loadNotifications: (orderId: string) => Promise<NotificationState[]>;
   decline: (orderId: string, courier: OrderActor) => Promise<DeclineResult>;
   saveDeclinePrompt: (orderId: string, courierTgId: number, prompt: { chatId: number; messageId: number }) => Promise<void>;
+  /** Заказ, переданный менеджеру, всё же приняли — сообщить в чат админов. */
+  reportEscalationAccepted: (order: OrderView) => Promise<unknown>;
 };
 
 const TEXT = {
@@ -178,6 +180,11 @@ export function registerOrderCallbacks(bot: Bot, deps: OrderCallbackDeps): void 
         await answerCallback(ctx, DONE_TEXT[action]);
         const order = await deps.loadOrder(orderId);
         if (order) await deps.notifyClient(order, eventOfAction(action));
+        if (order && action === "accept" && order.escalatedAt) {
+          await deps.reportEscalationAccepted(order).catch((error: unknown) => {
+            console.error("[telegram] escalation accepted report failed:", telegramErrorText(error));
+          });
+        }
         await render(ctx, orderId, order);
         return;
       }

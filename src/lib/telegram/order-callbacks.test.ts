@@ -53,6 +53,7 @@ function setup(overrides: Partial<OrderCallbackDeps> = {}) {
     ]),
     decline: vi.fn(async () => "ok" as const),
     saveDeclinePrompt: vi.fn(async () => {}),
+    reportEscalationAccepted: vi.fn(async () => "sent"),
     ...overrides,
   };
   const bot = new Bot("1:test", {
@@ -176,6 +177,35 @@ describe("order buttons", () => {
     await bot.handleUpdate(press(ADMIN, "order:accept:not-a-uuid"));
     expect(answerOf(sent)).toMatchObject({ text: "Неизвестное действие." });
     expect(deps.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("escalated orders", () => {
+  it("tell the admin chat when a handed-over order is accepted after all", async () => {
+    const escalated = { ...VIEW, escalatedAt: "2026-11-05T13:15:00Z" };
+    const { bot, deps } = setup({ loadOrder: vi.fn(async () => escalated) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    expect(deps.reportEscalationAccepted).toHaveBeenCalledWith(escalated);
+  });
+
+  it("stay quiet for an order that was never handed over, or on other buttons", async () => {
+    const { bot, deps } = setup();
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    const escalated = setup({ loadOrder: vi.fn(async () => ({ ...VIEW, escalatedAt: "2026-11-05T13:15:00Z" })) });
+    await escalated.bot.handleUpdate(press(ADMIN, buildOrderCallback("deliver", ORDER_ID)));
+    expect(deps.reportEscalationAccepted).not.toHaveBeenCalled();
+    expect(escalated.deps.reportEscalationAccepted).not.toHaveBeenCalled();
+  });
+
+  it("do not let a failed admin report break the button", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bot, sent } = setup({
+      loadOrder: vi.fn(async () => ({ ...VIEW, escalatedAt: "2026-11-05T13:15:00Z" })),
+      reportEscalationAccepted: vi.fn(async () => Promise.reject(new Error("telegram down"))),
+    });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    expect(sent.some((s) => s.method === "editMessageText")).toBe(true);
+    error.mockRestore();
   });
 });
 

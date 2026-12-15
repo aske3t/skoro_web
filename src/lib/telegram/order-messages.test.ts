@@ -142,6 +142,11 @@ describe("card after a button press", () => {
     expect(orderStatusNotes(cancelled).at(-1)).toMatch(/^❌ Отменён: /);
   });
 
+  it("marks an order handed over to the manager", () => {
+    const escalated = { ...VIEW, status: "new" as const, acceptedAt: null, escalatedAt: "2026-11-05T13:15:00Z" };
+    expect(orderStatusNotes(escalated)).toEqual(["⏰ Передан менеджеру · 05.11.2026, 14:15"]);
+  });
+
   it("lists courier refusals with reasons, escaped", () => {
     const refused = {
       ...VIEW,
