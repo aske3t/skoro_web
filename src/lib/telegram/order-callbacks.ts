@@ -45,7 +45,7 @@ const CHANNEL_NAME = { telegram: "сообщение в Telegram", email: "пи�
 /** Ответ на «Повторить»: что ушло, что уже было, что не удалось. `alert` — если нужно внимание админа. */
 export function retryAnswer(result: ClientNotifyResult): { text: string; alert: boolean } {
   const channels = ["telegram", "email"] as const;
-  const failed = channels.filter((c) => result[c] === "failed");
+  const failed = channels.filter((c) => result[c] === "failed" || result[c] === "exhausted");
   const busy = channels.filter((c) => result[c] === "busy");
   if (failed.length > 0) {
     const hint = failed.includes("telegram") ? " Возможно, клиент заблокировал бота." : "";
