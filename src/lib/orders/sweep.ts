@@ -17,6 +17,12 @@ export const ESCALATE_AFTER_MS = 10 * 60_000;
 /** Сколько раз обход пробует сообщить админам о передаче. */
 export const ESCALATION_MAX_ATTEMPTS = 5;
 
+/**
+ * Обход смотрит только заказы последних суток. Старые непринятые заказы (тестовые или брошенные) не должны
+ * разом всплывать в чате админов или досылаться в группу, когда правило включается впервые.
+ */
+export const ORDER_WINDOW_MS = 24 * 60 * 60_000;
+
 export function cutoff(now: Date, ageMs: number): string {
   return new Date(now.getTime() - ageMs).toISOString();
 }
@@ -33,6 +39,7 @@ export async function findOrdersWithoutCard(db: AdminClient, now: Date, limit = 
     .is("tg_message_id", null)
     .not("created_via", "is", null)
     .lt("created_at", cutoff(now, CARD_RESEND_AFTER_MS))
+    .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
     .order("created_at")
     .limit(limit);
   if (error) throw error;
@@ -90,6 +97,7 @@ export async function findOrdersToEscalate(db: AdminClient, now: Date, limit = S
     .is("escalated_at", null)
     .not("created_via", "is", null)
     .lt("created_at", cutoff(now, ESCALATE_AFTER_MS))
+    .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
     .order("created_at")
     .limit(limit);
   if (error) throw error;

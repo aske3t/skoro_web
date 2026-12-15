@@ -21,6 +21,7 @@ describe("findOrdersWithoutCard", () => {
     // Старые заказы кабинета (`created_via` пуст) карточек не имеют и не досылаются.
     expect(hasCall(calls, "not", "created_via", "is", null)).toBe(true);
     expect(argsOf(calls, "lt")).toEqual(["created_at", "2026-12-15T11:59:00.000Z"]);
+    expect(argsOf(calls, "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
     expect(argsOf(calls, "order")).toEqual(["created_at"]);
     expect(argsOf(calls, "limit")).toEqual([SWEEP_LIMIT]);
   });
@@ -77,6 +78,8 @@ describe("escalation rules", () => {
     expect(hasCall(queries[0], "is", "escalated_at", null)).toBe(true);
     expect(hasCall(queries[0], "not", "created_via", "is", null)).toBe(true);
     expect(argsOf(queries[0], "lt")).toEqual(["created_at", "2026-12-15T11:50:00.000Z"]);
+    // Старые заказы (старше суток) не всплывают в чате админов разом.
+    expect(argsOf(queries[0], "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
   });
 
   it("mark a handover only once and only while the order is new", async () => {
