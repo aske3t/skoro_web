@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { argsOf, fail, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
-import { cutoff, findOrdersWithoutCard, SWEEP_LIMIT } from "./sweep";
+import { cutoff, findDeclinesWithoutReason, findOrdersWithoutCard, SWEEP_LIMIT } from "./sweep";
 
 const NOW = new Date("2026-12-15T12:00:00Z");
 
@@ -27,5 +27,44 @@ describe("findOrdersWithoutCard", () => {
 
   it("throws on a database error", async () => {
     await expect(findOrdersWithoutCard(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
+  });
+});
+
+describe("findDeclinesWithoutReason", () => {
+  const candidate = (order: string, courier: number) => ({ order_id: order, courier_tg_id: courier, courier_name: `К${courier}` });
+
+  it("finds refusals without a reason older than 5 minutes and younger than a day", async () => {
+    const { db, queries } = fakeSupabase([ok([candidate("o1", 1)]), ok([])]);
+    expect(await findDeclinesWithoutReason(db, NOW)).toEqual([{ orderId: "o1", courierTgId: 1, courierName: "К1" }]);
+    expect(hasCall(queries[0], "is", "reason", null)).toBe(true);
+    expect(argsOf(queries[0], "lt")).toEqual(["created_at", "2026-12-15T11:55:00.000Z"]);
+    expect(argsOf(queries[0], "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
+    expect(argsOf(queries[1], "in")).toEqual(["entity_id", ["o1"]]);
+    expect(argsOf(queries[1], "like")).toEqual(["event", "decline:%"]);
+  });
+
+  it("skips refusals the admins already heard about, so they never block new ones", async () => {
+    const { db } = fakeSupabase([
+      ok([candidate("o1", 1), candidate("o1", 2), candidate("o2", 1)]),
+      ok([{ entity_id: "o1", event: "decline:1" }]),
+    ]);
+    expect((await findDeclinesWithoutReason(db, NOW)).map((d) => `${d.orderId}/${d.courierTgId}`)).toEqual(["o1/2", "o2/1"]);
+  });
+
+  it("keeps to the limit", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => candidate(`o${i}`, 1));
+    const { db } = fakeSupabase([ok(many), ok([])]);
+    expect(await findDeclinesWithoutReason(db, NOW)).toHaveLength(SWEEP_LIMIT);
+  });
+
+  it("does not ask about notifications when there is nothing to report", async () => {
+    const { db, queries } = fakeSupabase([ok([])]);
+    expect(await findDeclinesWithoutReason(db, NOW)).toEqual([]);
+    expect(queries).toHaveLength(1);
+  });
+
+  it("throws on a database error", async () => {
+    await expect(findDeclinesWithoutReason(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
+    await expect(findDeclinesWithoutReason(fakeSupabase([ok([candidate("o1", 1)]), fail()]).db, NOW)).rejects.toBeTruthy();
   });
 });

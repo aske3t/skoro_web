@@ -3,7 +3,7 @@ import type { AdminClient } from "@/lib/supabase/admin";
 export type QueryResult = { data: unknown; error: { code?: string; message: string } | null };
 export type Call = [method: string, ...args: unknown[]];
 
-const CHAIN_METHODS = ["select", "update", "insert", "upsert", "eq", "is", "not", "in", "lt", "lte", "gt", "gte", "order", "limit", "returns"];
+const CHAIN_METHODS = ["select", "update", "insert", "upsert", "eq", "is", "not", "in", "lt", "lte", "gt", "gte", "like", "order", "limit", "returns"];
 
 /**
  * Подмена клиента Supabase для тестов: каждый запрос (`from`) получает следующий заготовленный

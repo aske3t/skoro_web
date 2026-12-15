@@ -1,8 +1,9 @@
 import { deliverOnce, type DeliveryResult } from "../notifications/deliver.ts";
 import { saveOrderMessage } from "../orders/queries.ts";
 import { loadOrderView } from "../orders/status.ts";
-import { CARD_MAX_ATTEMPTS, findOrdersWithoutCard } from "../orders/sweep.ts";
+import { CARD_MAX_ATTEMPTS, findDeclinesWithoutReason, findOrdersWithoutCard } from "../orders/sweep.ts";
 import type { AdminClient } from "../supabase/admin.ts";
+import { reportDecline } from "./order-admin.ts";
 import { sendOrderCard } from "./order-messages.ts";
 import { telegramErrorText } from "./telegram-errors.ts";
 
@@ -16,6 +17,8 @@ export type SweepSummary = {
   cardsFailed: number;
   /** Правило 2: попытки кончились, карточку больше не шлём. */
   cardsGivenUp: number;
+  /** Правило 3: отказы без причины, о которых админам сообщено «причина не указана». */
+  declinesReported: number;
 };
 
 /** Правило 2 (P-49): досылка карточки, которой нет в группе. Дубль лучше потерянного заказа. */
@@ -36,7 +39,7 @@ async function resendCard(db: AdminClient, orderId: string): Promise<DeliveryRes
 }
 
 export async function runOrderSweep(db: AdminClient, now: Date): Promise<SweepSummary> {
-  const summary: SweepSummary = { cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0 };
+  const summary: SweepSummary = { cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 };
 
   for (const orderId of await findOrdersWithoutCard(db, now)) {
     let result: DeliveryResult;
@@ -49,6 +52,24 @@ export async function runOrderSweep(db: AdminClient, now: Date): Promise<SweepSu
     if (result === "sent") summary.cardsResent += 1;
     else if (result === "exhausted") summary.cardsGivenUp += 1;
     else if (result === "failed") summary.cardsFailed += 1;
+  }
+
+  for (const decline of await findDeclinesWithoutReason(db, now)) {
+    try {
+      const order = await loadOrderView(db, decline.orderId);
+      const result = await reportDecline(db, {
+        orderId: decline.orderId,
+        orderNumber: order?.number ?? null,
+        optionName: order?.optionName ?? "Заказ",
+        clientName: order?.clientName ?? "—",
+        courierTgId: decline.courierTgId,
+        courierName: decline.courierName,
+        reason: null,
+      });
+      if (result === "sent") summary.declinesReported += 1;
+    } catch (error) {
+      console.error(`[sweep] decline report failed, order ${decline.orderId}:`, telegramErrorText(error));
+    }
   }
 
   return summary;

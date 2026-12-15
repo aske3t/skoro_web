@@ -7,7 +7,7 @@ import { runOrderSweep } from "@/lib/telegram/order-sweep";
 import { POST } from "./route";
 
 const SECRET = "cron-secret";
-const SUMMARY = { cardsResent: 1, cardsFailed: 0, cardsGivenUp: 0 };
+const SUMMARY = { cardsResent: 1, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 };
 
 const call = (authorization?: string) =>
   POST(
