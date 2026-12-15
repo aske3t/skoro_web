@@ -196,11 +196,26 @@ where created_via = 'bot'
 order by created_at;
 ```
 
-Затем удали заказы, созданные до запуска:
+Затем удали заказы, созданные до запуска, вместе с их уведомлениями (у `notifications` нет внешнего ключа, сами они не удалятся; отказы курьеров `order_declines` удалятся с заказом). Оба запроса — одним запуском:
 
 ```sql
+delete from public.notifications
+where entity = 'order'
+  and entity_id in (select id from public.orders
+                    where created_via = 'bot' and created_at < '<дата и время запуска, например 2026-12-20 00:00+01>');
+
 delete from public.orders
-where created_via = 'bot' and created_at < '<дата и время запуска, например 2026-11-20 00:00+01>';
+where created_via = 'bot' and created_at < '<та же дата>';
 ```
+
+Если `delete` из `orders` падает с `payments_order_id_fkey`, у тестового заказа есть платёж — напиши агенту, не удаляй платежи вслепую.
+
+**Отвязать свой Telegram от тестового контакта** (иначе после запуска клиентский бот узнает тебя как этого клиента):
+
+```sql
+update public.client_contacts set telegram_user_id = null where telegram_user_id = <твой Telegram ID>;
+```
+
+Тестового клиента целиком — заблокировать (§7), а не удалять: удалению мешают его заказы.
 
 Номера заказов после удаления не переиспользуются: следующий заказ получит следующий номер.

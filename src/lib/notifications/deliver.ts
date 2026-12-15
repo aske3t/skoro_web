@@ -11,7 +11,10 @@ export type NotificationKey = {
   channel: "telegram" | "email";
 };
 
-export type DeliveryResult = "sent" | "already_sent" | "failed" | "busy";
+/** `exhausted` — попыток больше, чем `maxAttempts`: обход перестаёт пробовать (ADR-0006 §9). */
+export type DeliveryResult = "sent" | "already_sent" | "failed" | "busy" | "exhausted";
+
+export type DeliveryOptions = { maxAttempts?: number };
 
 const ERROR_MAX = 500;
 const UNIQUE_KEY = "entity,entity_id,event,channel";
@@ -27,6 +30,7 @@ export async function deliverOnce(
   recipient: string,
   send: () => Promise<unknown>,
   now = new Date(),
+  options: DeliveryOptions = {},
 ): Promise<DeliveryResult> {
   const row = { entity: key.entity, entity_id: key.entityId, event: key.event, channel: key.channel };
 
@@ -46,6 +50,7 @@ export async function deliverOnce(
   if (current.error) throw current.error;
   if (!current.data) throw new Error("notification row is missing");
   if (current.data.sent_at) return "already_sent";
+  if (options.maxAttempts !== undefined && current.data.attempts >= options.maxAttempts) return "exhausted";
 
   // Захват попытки: увеличивает счётчик, только если его никто не увеличил раньше нас.
   const claimed = await db

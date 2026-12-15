@@ -18,17 +18,18 @@ export type Database = {
         Row: {
           key: string
           updated_at: string
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           key: string
           updated_at?: string
-          value: Json
+          value: NonNullable<Json>
         }
         Update: {
           key?: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -45,6 +46,7 @@ export type Database = {
           status: string
           telegram_user_id: number | null
         }
+        ComputedFields: never
         Insert: {
           client_id: string
           created_at?: string
@@ -91,6 +93,7 @@ export type Database = {
           longitude: number | null
           name: string
         }
+        ComputedFields: never
         Insert: {
           address: string
           client_id: string
@@ -130,23 +133,24 @@ export type Database = {
           created_at: string
           custom_name: string | null
           display_order: number
-          form_defaults: Json
+          form_defaults: NonNullable<Json>
           id: string
           option_id: string
           tariff_kind: string
-          tariff_params: Json
+          tariff_params: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           client_id: string
           created_at?: string
           custom_name?: string | null
           display_order?: number
-          form_defaults?: Json
+          form_defaults?: NonNullable<Json>
           id?: string
           option_id: string
           tariff_kind: string
-          tariff_params: Json
+          tariff_params: NonNullable<Json>
         }
         Update: {
           active?: boolean
@@ -154,11 +158,11 @@ export type Database = {
           created_at?: string
           custom_name?: string | null
           display_order?: number
-          form_defaults?: Json
+          form_defaults?: NonNullable<Json>
           id?: string
           option_id?: string
           tariff_kind?: string
-          tariff_params?: Json
+          tariff_params?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -189,6 +193,7 @@ export type Database = {
           status: string
           type: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           default_payment_method?: string
@@ -223,6 +228,7 @@ export type Database = {
           slug: string
           sub_label: string | null
         }
+        ComputedFields: never
         Insert: {
           base_price: number
           display_order?: number
@@ -272,6 +278,7 @@ export type Database = {
           status: string
           utm: Json | null
         }
+        ComputedFields: never
         Insert: {
           client_notified_at?: string | null
           company_name?: string | null
@@ -339,6 +346,7 @@ export type Database = {
           ip_hash: string | null
           unsubscribed_at: string | null
         }
+        ComputedFields: never
         Insert: {
           consented_at: string
           created_at?: string
@@ -370,6 +378,7 @@ export type Database = {
           recipient: string | null
           sent_at: string | null
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           channel: string
@@ -396,9 +405,56 @@ export type Database = {
         }
         Relationships: []
       }
+      order_declines: {
+        Row: {
+          courier_name: string
+          courier_tg_id: number
+          created_at: string
+          id: string
+          order_id: string
+          prompt_chat_id: number | null
+          prompt_message_id: number | null
+          reason: string | null
+          reason_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          courier_name: string
+          courier_tg_id: number
+          created_at?: string
+          id?: string
+          order_id: string
+          prompt_chat_id?: number | null
+          prompt_message_id?: number | null
+          reason?: string | null
+          reason_at?: string | null
+        }
+        Update: {
+          courier_name?: string
+          courier_tg_id?: number
+          created_at?: string
+          id?: string
+          order_id?: string
+          prompt_chat_id?: number | null
+          prompt_message_id?: number | null
+          reason?: string | null
+          reason_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_declines_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       orders: {
         Row: {
           accepted_at: string | null
+          accepted_by_name: string | null
+          accepted_by_tg_id: number | null
           cancelled_at: string | null
           cancelled_by: string | null
           client_id: string | null
@@ -408,6 +464,7 @@ export type Database = {
           created_at: string | null
           created_via: string | null
           delivered_at: string | null
+          escalated_at: string | null
           form_data: Json | null
           from_address: string | null
           handled_by_name: string | null
@@ -428,8 +485,11 @@ export type Database = {
           to_address: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           accepted_at?: string | null
+          accepted_by_name?: string | null
+          accepted_by_tg_id?: number | null
           cancelled_at?: string | null
           cancelled_by?: string | null
           client_id?: string | null
@@ -439,6 +499,7 @@ export type Database = {
           created_at?: string | null
           created_via?: string | null
           delivered_at?: string | null
+          escalated_at?: string | null
           form_data?: Json | null
           from_address?: string | null
           handled_by_name?: string | null
@@ -461,6 +522,8 @@ export type Database = {
         }
         Update: {
           accepted_at?: string | null
+          accepted_by_name?: string | null
+          accepted_by_tg_id?: number | null
           cancelled_at?: string | null
           cancelled_by?: string | null
           client_id?: string | null
@@ -470,6 +533,7 @@ export type Database = {
           created_at?: string | null
           created_via?: string | null
           delivered_at?: string | null
+          escalated_at?: string | null
           form_data?: Json | null
           from_address?: string | null
           handled_by_name?: string | null
@@ -540,6 +604,7 @@ export type Database = {
           subscription_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           currency?: string
@@ -587,6 +652,7 @@ export type Database = {
           id: string
           phone: string | null
         }
+        ComputedFields: never
         Insert: {
           company_name?: string | null
           contact_name?: string | null
@@ -614,6 +680,7 @@ export type Database = {
           per_km_price: number
           zone_id: string | null
         }
+        ComputedFields: never
         Insert: {
           base_price: number
           brand: string
@@ -650,6 +717,7 @@ export type Database = {
           operating_end_minute: number
           operating_start_minute: number
         }
+        ComputedFields: never
         Insert: {
           id?: number
           operating_end_minute: number
@@ -674,6 +742,7 @@ export type Database = {
           name: string
           slug: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           client_id?: string | null
@@ -713,6 +782,7 @@ export type Database = {
           per_extra_point: number
           per_km_price: number
         }
+        ComputedFields: never
         Insert: {
           base_price: number
           id?: number
@@ -739,6 +809,7 @@ export type Database = {
           user_id: string
           valid_until: string | null
         }
+        ComputedFields: never
         Insert: {
           id?: string
           price: number
@@ -771,6 +842,7 @@ export type Database = {
           telegram_user_id: number
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           first_name?: string | null
           last_name?: string | null
@@ -793,6 +865,7 @@ export type Database = {
           from_zone_id: string
           to_zone_id: string
         }
+        ComputedFields: never
         Insert: {
           distance_km: number
           from_zone_id: string
@@ -827,6 +900,7 @@ export type Database = {
           name: string
           slug: string
         }
+        ComputedFields: never
         Insert: {
           display_order?: number
           id?: string
@@ -864,6 +938,8 @@ export type Database = {
         }
         Returns: {
           accepted_at: string | null
+          accepted_by_name: string | null
+          accepted_by_tg_id: number | null
           cancelled_at: string | null
           cancelled_by: string | null
           client_id: string | null
@@ -873,6 +949,7 @@ export type Database = {
           created_at: string | null
           created_via: string | null
           delivered_at: string | null
+          escalated_at: string | null
           form_data: Json | null
           from_address: string | null
           handled_by_name: string | null
@@ -911,6 +988,8 @@ export type Database = {
         }
         Returns: {
           accepted_at: string | null
+          accepted_by_name: string | null
+          accepted_by_tg_id: number | null
           cancelled_at: string | null
           cancelled_by: string | null
           client_id: string | null
@@ -920,6 +999,7 @@ export type Database = {
           created_at: string | null
           created_via: string | null
           delivered_at: string | null
+          escalated_at: string | null
           form_data: Json | null
           from_address: string | null
           handled_by_name: string | null

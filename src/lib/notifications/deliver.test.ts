@@ -27,6 +27,21 @@ describe("deliverOnce", () => {
     expect(argsOf(queries[3], "update")).toEqual([{ sent_at: NOW.toISOString(), last_error: null }]);
   });
 
+  it("stops after the attempts cap", async () => {
+    const send = vi.fn(async () => {});
+    const { db, queries } = fakeSupabase([ok(null), ok({ id: "n1", attempts: 5, sent_at: null })]);
+    expect(await deliverOnce(db, KEY, "42", send, NOW, { maxAttempts: 5 })).toBe("exhausted");
+    expect(send).not.toHaveBeenCalled();
+    expect(queries).toHaveLength(2);
+  });
+
+  it("keeps trying below the cap", async () => {
+    const send = vi.fn(async () => {});
+    const { db } = fakeSupabase([ok(null), ok({ id: "n1", attempts: 4, sent_at: null }), ok({ id: "n1" }), ok(null)]);
+    expect(await deliverOnce(db, KEY, "42", send, NOW, { maxAttempts: 5 })).toBe("sent");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("does not send twice", async () => {
     const send = vi.fn(async () => {});
     const { db, queries } = fakeSupabase([ok(null), ok({ id: "n1", attempts: 1, sent_at: "2026-11-05T12:00:00Z" })]);

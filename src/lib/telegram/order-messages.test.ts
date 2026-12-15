@@ -74,11 +74,12 @@ describe("buildOrderKeyboard", () => {
   const actionsOf = (keyboard: ReturnType<typeof buildOrderKeyboard>) =>
     keyboard.inline_keyboard.flat().map((button) => parseOrderCallback(button.callback_data)?.action);
 
-  it("offers accept and decline for this order", () => {
-    const [[accept, decline]] = buildOrderKeyboard(ORDER_ID).inline_keyboard;
-    expect(accept.text).toBe("✅ Принять");
+  it("offers a new order accept and refuse, and the admin cancel on its own row", () => {
+    const [[accept, refuse], [cancel]] = buildOrderKeyboard(ORDER_ID).inline_keyboard;
+    expect([accept.text, refuse.text, cancel.text]).toEqual(["✅ Принять", "🙅 Отказаться", "❌ Отменить заказ"]);
     expect(parseOrderCallback(accept.callback_data)).toEqual({ action: "accept", orderId: ORDER_ID });
-    expect(parseOrderCallback(decline.callback_data)).toEqual({ action: "decline", orderId: ORDER_ID });
+    expect(parseOrderCallback(refuse.callback_data)).toEqual({ action: "refuse", orderId: ORDER_ID });
+    expect(parseOrderCallback(cancel.callback_data)).toEqual({ action: "cancel", orderId: ORDER_ID });
   });
 
   it("follows the status", () => {
@@ -100,28 +101,72 @@ describe("card after a button press", () => {
     acceptedAt: "2026-11-05T13:05:00Z",
     deliveredAt: null,
     cancelledAt: null,
+    cancelledBy: null,
     handledByName: "Админ <1>",
     contactTelegramId: 42,
     contactEmail: null,
     fromAddress: "Склад, Brno",
     toAddress: "Brno & Co",
     scheduledFor: null,
+    acceptedByTgId: null,
+    acceptedByName: null,
+    escalatedAt: null,
+    tgChatId: -100,
+    tgMessageId: 55,
+    declines: [],
   };
   const SENT = [{ event: "accepted", channel: "telegram", sentAt: "2026-11-05T13:05:01Z", lastError: null }];
   const EMAIL_SENT = [{ event: "accepted", channel: "email", sentAt: "2026-11-05T13:05:01Z", lastError: null }];
   const WITH_EMAIL = { ...VIEW, contactEmail: "a@example.test" };
 
   it("names who acted last and when each step happened", () => {
-    expect(orderStatusNotes(VIEW)).toEqual(["✅ Принят: <b>Админ &lt;1&gt;</b> · 05.11.2026, 14:05"]);
+    expect(orderStatusNotes(VIEW)).toEqual(["✅ Принял: <b>Админ &lt;1&gt;</b> · 05.11.2026, 14:05"]);
     expect(
       orderStatusNotes({ ...VIEW, status: "delivered", deliveredAt: "2026-11-05T15:00:00Z", handledByName: "Борис" }),
-    ).toEqual(["✅ Принят · 05.11.2026, 14:05", "📦 Доставлен: <b>Борис</b> · 05.11.2026, 16:00"]);
+    ).toEqual(["✅ Принял · 05.11.2026, 14:05", "📦 Доставлен: <b>Борис</b> · 05.11.2026, 16:00"]);
   });
 
-  it("tells a decline from a cancellation", () => {
+  it("keeps the name of who accepted even after others acted", () => {
+    const delivered = {
+      ...VIEW,
+      status: "delivered" as const,
+      deliveredAt: "2026-11-05T15:00:00Z",
+      handledByName: "Админ",
+      acceptedByName: "Курьер",
+    };
+    expect(orderStatusNotes(delivered)[0]).toBe("✅ Принял: <b>Курьер</b> · 05.11.2026, 14:05");
+  });
+
+  it("tells a cancellation before acceptance from one after", () => {
     const cancelled = { ...VIEW, status: "cancelled" as const, cancelledAt: "2026-11-05T15:00:00Z" };
-    expect(orderStatusNotes({ ...cancelled, acceptedAt: null }).at(-1)).toMatch(/^❌ Отклонён/);
-    expect(orderStatusNotes(cancelled).at(-1)).toMatch(/^🚫 Отменён/);
+    expect(orderStatusNotes({ ...cancelled, acceptedAt: null }).at(-1)).toMatch(/^❌ Отменён до принятия/);
+    expect(orderStatusNotes(cancelled).at(-1)).toMatch(/^❌ Отменён: /);
+  });
+
+  it("says when the client cancelled", () => {
+    const cancelled = { ...VIEW, status: "cancelled" as const, cancelledAt: "2026-11-05T15:00:00Z", cancelledBy: "client" };
+    expect(orderStatusNotes(cancelled).at(-1)).toBe("❌ Отменён клиентом · 05.11.2026, 16:00");
+  });
+
+  it("marks an order handed over to the manager", () => {
+    const escalated = { ...VIEW, status: "new" as const, acceptedAt: null, escalatedAt: "2026-11-05T13:15:00Z" };
+    expect(orderStatusNotes(escalated)).toEqual(["⏰ Передан менеджеру · 05.11.2026, 14:15"]);
+  });
+
+  it("lists courier refusals with reasons, escaped", () => {
+    const refused = {
+      ...VIEW,
+      status: "new" as const,
+      acceptedAt: null,
+      declines: [
+        { courierTgId: 1, courierName: "Ольга", reason: "далеко <очень>", createdAt: "2026-11-05T13:02:00Z" },
+        { courierTgId: 2, courierName: "Пётр", reason: null, createdAt: "2026-11-05T13:04:00Z" },
+      ],
+    };
+    expect(orderStatusNotes(refused)).toEqual([
+      "🙅 Отказался: Ольга — далеко &lt;очень&gt;",
+      "🙅 Отказался: Пётр — причина не указана",
+    ]);
   });
 
   it("says whether the client got the message on each channel", () => {

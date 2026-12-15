@@ -28,6 +28,9 @@ function setup(overrides: Partial<ClientDeps> = {}) {
     listOrderOptions: vi.fn(async () => [{ id: "option-1", name: "Доставка по городу" }]),
     orderUrl: (id: string) => `https://example.test/tg/order/${id}`,
     listRecentOrders: vi.fn(async () => []),
+    checkCancel: vi.fn(async () => ({ number: 12, rule: "ok" as const })),
+    cancelOrder: vi.fn(async () => ({ code: "ok" as const, number: 12 })),
+    afterCancel: vi.fn(async () => {}),
     ...overrides,
   };
   const bot = new Bot("1:test", {
@@ -181,8 +184,8 @@ describe("menu", () => {
     const { bot, sent, deps } = setup({
       ...asClient,
       listRecentOrders: vi.fn(async () => [
-        { number: 12, optionName: "Доставка по городу", scheduledFor: "2026-07-15T10:05:00Z", status: "in_progress", price: 220 },
-        { number: 11, optionName: null, scheduledFor: null, status: "new", price: null },
+        { id: "o12", number: 12, optionName: "Доставка по городу", scheduledFor: "2026-07-15T10:05:00Z", status: "in_progress", price: 220, slotSlug: "slot_3h" },
+        { id: "o11", number: 11, optionName: null, scheduledFor: null, status: "new", price: null, slotSlug: "express" },
       ]),
     });
     await bot.handleUpdate(message(MENU.myOrders));
@@ -266,6 +269,104 @@ describe("new order", () => {
     const { bot, sent } = setup({ ...asClient, orderUrl: () => null });
     await bot.handleUpdate(message(MENU.newOrder));
     expect(textsOf(sent)).toEqual([TEXT.unavailable]);
+    error.mockRestore();
+  });
+});
+
+describe("client cancellation", () => {
+  const ORDER_ID = "33333333-3333-4333-8333-333333333333";
+  const inFuture = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+  function press(data: string): Update {
+    return {
+      update_id: 2,
+      callback_query: {
+        id: "1",
+        from: { id: USER, is_bot: false, first_name: "Анна" },
+        chat_instance: "1",
+        data,
+        message: { message_id: 9, date: 0, chat: { id: USER, type: "private", first_name: "Анна" } },
+      },
+    } as Update;
+  }
+  const answerOf = (sent: Sent[]) => sent.find((s) => s.method === "answerCallbackQuery")?.payload;
+  const editOf = (sent: Sent[]) => sent.find((s) => s.method === "editMessageText")?.payload;
+
+  it("offers a cancel button only for orders the client may cancel", async () => {
+    const { bot, sent } = setup({
+      ...asClient,
+      listRecentOrders: vi.fn(async () => [
+        { id: ORDER_ID, number: 21, optionName: null, scheduledFor: inFuture(120), status: "new", price: 150, slotSlug: "slot_day" },
+        { id: "o22", number: 22, optionName: null, scheduledFor: null, status: "new", price: 240, slotSlug: "express" },
+        { id: "o23", number: 23, optionName: null, scheduledFor: inFuture(30), status: "in_progress", price: 180, slotSlug: "slot_3h" },
+      ]),
+    });
+    await bot.handleUpdate(message(MENU.myOrders));
+
+    const reply = sent.find((s) => s.method === "sendMessage")?.payload;
+    const buttons = (reply?.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat();
+    expect(buttons).toEqual([{ text: "❌ Отменить №21", callback_data: `cc:ask:${ORDER_ID}` }]);
+    expect((reply?.text as string).match(/только через менеджера/g)).toHaveLength(2);
+  });
+
+  it("asks for confirmation first", async () => {
+    const { bot, sent, deps } = setup(asClient);
+    await bot.handleUpdate(press(`cc:ask:${ORDER_ID}`));
+    expect(deps.checkCancel).toHaveBeenCalledWith("client-1", ORDER_ID);
+    expect(deps.cancelOrder).not.toHaveBeenCalled();
+    const ask = sent.find((s) => s.method === "sendMessage")?.payload;
+    expect(ask?.text).toBe("Отменить заказ №12?");
+    const [yes, no] = (ask?.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
+    expect([yes.callback_data, no.callback_data]).toEqual([`cc:yes:${ORDER_ID}`, `cc:no:${ORDER_ID}`]);
+  });
+
+  it.each([
+    ["express", TEXT.cancelManager],
+    ["too_late", TEXT.cancelManager],
+    ["closed", TEXT.cancelClosed],
+  ] as const)("refuses to ask when the order is %s", async (rule, text) => {
+    const { bot, sent } = setup({ ...asClient, checkCancel: vi.fn(async () => ({ number: 12, rule })) });
+    await bot.handleUpdate(press(`cc:ask:${ORDER_ID}`));
+    expect(answerOf(sent)).toMatchObject({ text, show_alert: true });
+    expect(sent.some((s) => s.method === "sendMessage")).toBe(false);
+  });
+
+  it("cancels on yes, then notifies", async () => {
+    const { bot, sent, deps } = setup(asClient);
+    await bot.handleUpdate(press(`cc:yes:${ORDER_ID}`));
+    expect(deps.cancelOrder).toHaveBeenCalledWith("client-1", ORDER_ID);
+    expect(editOf(sent)?.text).toBe("Заказ №12 отменён.");
+    expect(deps.afterCancel).toHaveBeenCalledWith(ORDER_ID);
+  });
+
+  it("re-checks the rule on yes", async () => {
+    const { bot, sent, deps } = setup({ ...asClient, cancelOrder: vi.fn(async () => ({ code: "forbidden" as const, rule: "too_late" as const })) });
+    await bot.handleUpdate(press(`cc:yes:${ORDER_ID}`));
+    expect(editOf(sent)?.text).toBe(TEXT.cancelManager);
+    expect(deps.afterCancel).not.toHaveBeenCalled();
+  });
+
+  it("keeps the order on no", async () => {
+    const { bot, sent, deps } = setup(asClient);
+    await bot.handleUpdate(press(`cc:no:${ORDER_ID}`));
+    expect(editOf(sent)?.text).toBe(TEXT.cancelKept);
+    expect(deps.cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it("refuses a guest and a damaged id", async () => {
+    const guest = setup();
+    await guest.bot.handleUpdate(press(`cc:yes:${ORDER_ID}`));
+    expect(guest.deps.cancelOrder).not.toHaveBeenCalled();
+    const damaged = setup(asClient);
+    await damaged.bot.handleUpdate(press("cc:yes:abc"));
+    expect(damaged.deps.cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cancellation when notifying fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bot, sent } = setup({ ...asClient, afterCancel: vi.fn(async () => Promise.reject(new Error("telegram down"))) });
+    await bot.handleUpdate(press(`cc:yes:${ORDER_ID}`));
+    expect(editOf(sent)?.text).toBe("Заказ №12 отменён.");
     error.mockRestore();
   });
 });

@@ -2,12 +2,8 @@
 
 import { useActionState, useEffect, useRef } from "react";
 import { subscribeNewsletter } from "@/lib/newsletter/actions";
+import { CONSENT_TEXT, PRIVACY_HREF } from "@/lib/newsletter/consent";
 import type { NewsletterErrorCode, NewsletterState } from "@/lib/newsletter/schema";
-
-// TODO(владелец): текст согласия на рассылку и ссылка на политику конфиденциальности.
-// Юридические тексты пишет только владелец (CLAUDE.md). До этого — плейсхолдер (P-40).
-const CONSENT_TEXT = "[Текст согласия на рассылку — заполнит владелец]";
-const PRIVACY_HREF = "";
 
 const ERROR_TEXT: Record<NewsletterErrorCode, string> = {
   invalid_email: "Проверьте адрес почты.",

@@ -3,9 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { ContentPage, ctaClass } from "@/components/layout/ContentPage";
-import { findService, services } from "@/lib/services";
+import { findService, isServicePublished, services } from "@/lib/services";
 
-// Страница каждой услуги из футера. Пока шаблон: заголовок, плейсхолдер описания и заявка (P-41).
+// Страница каждой услуги из футера (P-41). Без описания — 404: плейсхолдеры в прод не выпускаем (CURRENT §8).
 export const dynamicParams = false;
 
 export function generateStaticParams() {
@@ -16,21 +16,20 @@ type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const service = findService((await params).slug);
-  if (!service) return {};
-  // Шаблон без описания в поиск не пускаем, чтобы не индексировать плейсхолдер.
-  return { title: `${service.title} — Skoro`, robots: service.description ? undefined : { index: false } };
+  if (!service || !isServicePublished(service)) return {};
+  return { title: `${service.title} — Skoro` };
 }
 
 export default async function ServicePage({ params }: Props) {
   const service = findService((await params).slug);
-  if (!service) notFound();
+  if (!service || !isServicePublished(service)) notFound();
 
   return (
     <ContentPage
       backHref="/"
       backLabel="На главную"
       title={service.title}
-      lead={service.description || "[Описание услуги — текст владельца]"}
+      lead={service.description}
     >
       <Link href="/#contact" className={ctaClass}>
         Оставить заявку

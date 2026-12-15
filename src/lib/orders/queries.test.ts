@@ -33,26 +33,30 @@ describe("listRecentOrders", () => {
     const { db, queries } = fakeSupabase([
       ok([
         {
+          id: "r12",
           number: 12,
           scheduled_for: null,
           status: "new",
           price: 220,
           client_options: { custom_name: null, service_options: { name: "Доставка по городу" } },
+          delivery_slots: { slug: "express" },
         },
         {
+          id: "r11",
           number: 11,
           scheduled_for: "2026-07-15T10:05:00Z",
           status: "delivered",
           price: 170,
           client_options: { custom_name: "Своя доставка", service_options: { name: "Доставка по городу" } },
+          delivery_slots: { slug: "slot_3h" },
         },
-        { number: 10, scheduled_for: null, status: "cancelled", price: null, client_options: null },
+        { id: "r10", number: 10, scheduled_for: null, status: "cancelled", price: null, client_options: null, delivery_slots: null },
       ]),
     ]);
     expect(await listRecentOrders(db, "client-1")).toEqual([
-      { number: 12, optionName: "Доставка по городу", scheduledFor: null, status: "new", price: 220 },
-      { number: 11, optionName: "Своя доставка", scheduledFor: "2026-07-15T10:05:00Z", status: "delivered", price: 170 },
-      { number: 10, optionName: null, scheduledFor: null, status: "cancelled", price: null },
+      { id: "r12", number: 12, optionName: "Доставка по городу", scheduledFor: null, status: "new", price: 220, slotSlug: "express" },
+      { id: "r11", number: 11, optionName: "Своя доставка", scheduledFor: "2026-07-15T10:05:00Z", status: "delivered", price: 170, slotSlug: "slot_3h" },
+      { id: "r10", number: 10, optionName: null, scheduledFor: null, status: "cancelled", price: null, slotSlug: null },
     ]);
     expect(hasCall(queries[0], "eq", "client_id", "client-1")).toBe(true);
     expect(argsOf(queries[0], "order")).toEqual(["created_at", { ascending: false }]);

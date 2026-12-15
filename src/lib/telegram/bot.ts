@@ -2,13 +2,16 @@ import "server-only";
 
 import { Bot } from "grammy";
 import { listNotifications } from "../notifications/deliver.ts";
+import { findDeclineByPrompt, recordDecline, saveDeclinePrompt, saveDeclineReason } from "../orders/declines.ts";
 import { applyOrderAction, loadOrderView } from "../orders/status.ts";
 import { createAdminClient } from "../supabase/admin.ts";
 import { TELEGRAM_CLIENT_OPTIONS } from "./api-config.ts";
 import { registerCommands } from "./commands.ts";
+import { registerDeclineReplies } from "./decline-replies.ts";
 import { createInvite, listInviteContacts, unlinkContact } from "./contacts.ts";
 import { registerInviteHandlers } from "./invite-handlers.ts";
 import { registerLeadCallbacks } from "./lead-callbacks.ts";
+import { reportDecline, reportEscalationAccepted, reportLateReason } from "./order-admin.ts";
 import { registerOrderCallbacks } from "./order-callbacks.ts";
 import { notifyClientAboutOrder } from "./order-notify.ts";
 import { telegramErrorText } from "./telegram-errors.ts";
@@ -35,10 +38,22 @@ export function createBot(): Bot {
     clientBotUsername: () => process.env.TELEGRAM_CLIENT_BOT_USERNAME,
   });
   registerOrderCallbacks(bot, {
-    apply: (orderId, action, actor) => applyOrderAction(createAdminClient(), { orderId, action, actor, now: new Date() }),
+    apply: (orderId, action, actor, onlyAcceptedBy) =>
+      applyOrderAction(createAdminClient(), { orderId, action, actor, now: new Date(), onlyAcceptedBy }),
     loadOrder: (orderId) => loadOrderView(createAdminClient(), orderId),
     notifyClient: (order, event) => notifyClientAboutOrder(createAdminClient(), order, event),
     loadNotifications: (orderId) => listNotifications(createAdminClient(), "order", orderId),
+    decline: (orderId, courier) => recordDecline(createAdminClient(), orderId, courier),
+    saveDeclinePrompt: (orderId, courierTgId, prompt) => saveDeclinePrompt(createAdminClient(), orderId, courierTgId, prompt),
+    reportEscalationAccepted: (order) => reportEscalationAccepted(createAdminClient(), order),
+  });
+  registerDeclineReplies(bot, {
+    findDecline: (chatId, messageId) => findDeclineByPrompt(createAdminClient(), chatId, messageId),
+    saveReason: (declineId, reason) => saveDeclineReason(createAdminClient(), declineId, reason, new Date()),
+    loadOrder: (orderId) => loadOrderView(createAdminClient(), orderId),
+    loadNotifications: (orderId) => listNotifications(createAdminClient(), "order", orderId),
+    reportDecline: (report) => reportDecline(createAdminClient(), report),
+    reportLateReason: (report) => reportLateReason(createAdminClient(), report),
   });
   registerLeadCallbacks(bot);
 

@@ -7,6 +7,8 @@ import { registerOrderCallbacks, retryAnswer, type OrderCallbackDeps } from "./o
 
 const ADMIN = 100;
 const STRANGER = 200;
+const COURIER = 300;
+const OTHER_COURIER = 400;
 const ORDER_ID = "33333333-3333-4333-8333-333333333333";
 
 const VIEW: OrderView = {
@@ -24,13 +26,21 @@ const VIEW: OrderView = {
   acceptedAt: "2026-11-05T13:05:00Z",
   deliveredAt: null,
   cancelledAt: null,
+  cancelledBy: null,
   handledByName: "Админ",
   contactTelegramId: 42,
   contactEmail: null,
   fromAddress: "Brno, Skladová 1",
   toAddress: "Brno",
   scheduledFor: null,
+  acceptedByTgId: COURIER,
+  acceptedByName: "Курьер",
+  escalatedAt: null,
+  tgChatId: -100,
+  tgMessageId: 55,
+  declines: [],
 };
+const NEW_VIEW: OrderView = { ...VIEW, status: "new", acceptedAt: null, acceptedByTgId: null, acceptedByName: null };
 
 type Sent = { method: string; payload: Record<string, unknown> };
 
@@ -42,6 +52,9 @@ function setup(overrides: Partial<OrderCallbackDeps> = {}) {
     loadNotifications: vi.fn(async () => [
       { event: "accepted", channel: "telegram", sentAt: "2026-11-05T13:05:01Z", lastError: null },
     ]),
+    decline: vi.fn(async () => "ok" as const),
+    saveDeclinePrompt: vi.fn(async () => {}),
+    reportEscalationAccepted: vi.fn(async () => "sent"),
     ...overrides,
   };
   const bot = new Bot("1:test", {
@@ -50,6 +63,7 @@ function setup(overrides: Partial<OrderCallbackDeps> = {}) {
   const sent: Sent[] = [];
   bot.api.config.use(async (_prev, method, payload) => {
     sent.push({ method, payload: payload as Record<string, unknown> });
+    if (method === "sendMessage") return { ok: true, result: { message_id: 77, date: 0, chat: { id: -100, type: "supergroup" } } as never };
     return { ok: true, result: true as never };
   });
   registerOrderCallbacks(bot, deps);
@@ -59,12 +73,12 @@ function setup(overrides: Partial<OrderCallbackDeps> = {}) {
   return { bot, deps, sent, leadHandler };
 }
 
-function press(from: number, data: string): Update {
+function press(from: number, data: string, username?: string): Update {
   return {
     update_id: 1,
     callback_query: {
       id: "1",
-      from: { id: from, is_bot: false, first_name: "Админ" },
+      from: { id: from, is_bot: false, first_name: from === ADMIN ? "Админ" : "Курьер", username },
       chat_instance: "1",
       data,
       message: { message_id: 55, date: 0, chat: { id: -100, type: "supergroup", title: "Заявки" } },
@@ -77,7 +91,10 @@ const editOf = (sent: Sent[]) => sent.find((s) => s.method === "editMessageText"
 const buttonsOf = (sent: Sent[]) =>
   (editOf(sent)?.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text);
 
-beforeEach(() => vi.stubEnv("TELEGRAM_ADMIN_IDS", String(ADMIN)));
+beforeEach(() => {
+  vi.stubEnv("TELEGRAM_ADMIN_IDS", String(ADMIN));
+  vi.stubEnv("TELEGRAM_COURIER_IDS", `${COURIER},${OTHER_COURIER}`);
+});
 afterEach(() => vi.unstubAllEnvs());
 
 describe("order buttons", () => {
@@ -85,16 +102,15 @@ describe("order buttons", () => {
     const { bot, deps, sent } = setup();
     await bot.handleUpdate(press(ADMIN, buildOrderCallback("accept", ORDER_ID)));
 
-    expect(deps.apply).toHaveBeenCalledWith(ORDER_ID, "accept", { telegramId: ADMIN, name: "Админ" });
+    expect(deps.apply).toHaveBeenCalledWith(ORDER_ID, "accept", { telegramId: ADMIN, name: "Админ" }, undefined);
     expect(answerOf(sent)).toMatchObject({ text: "Заказ принят." });
     expect(deps.notifyClient).toHaveBeenCalledWith(VIEW, "accepted");
-    expect(editOf(sent)?.text).toContain("✅ Принят: <b>Админ</b>");
+    expect(editOf(sent)?.text).toContain("✅ Принял: <b>Курьер</b>");
     expect(editOf(sent)?.text).toContain("💬 Клиенту сообщено в Telegram");
-    expect(buttonsOf(sent)).toEqual(["📦 Доставлен", "🚫 Отменить"]);
+    expect(buttonsOf(sent)).toEqual(["📦 Доставлен", "❌ Отменить"]);
   });
 
   it.each([
-    ["decline", "cancelled"],
     ["deliver", "delivered"],
     ["cancel", "cancelled"],
   ] as const)("%s tells the client %s", async (action, event) => {
@@ -113,10 +129,15 @@ describe("order buttons", () => {
 
   it("shows who already handled the order and refreshes the card, without telling the client again", async () => {
     const { bot, deps, sent } = setup({
-      apply: vi.fn(async () => ({ code: "already_handled" as const, status: "in_progress" as const, handledByName: "Анна" })),
+      apply: vi.fn(async () => ({
+        code: "already_handled" as const,
+        status: "in_progress" as const,
+        handledByName: "Анна",
+        acceptedByName: "Анна",
+      })),
     });
     await bot.handleUpdate(press(ADMIN, buildOrderCallback("accept", ORDER_ID)));
-    expect(answerOf(sent)).toMatchObject({ text: "Заказ уже обработал(а): Анна.", show_alert: true });
+    expect(answerOf(sent)).toMatchObject({ text: "Заказ уже принял(а): Анна.", show_alert: true });
     expect(deps.notifyClient).not.toHaveBeenCalled();
     expect(editOf(sent)).toBeDefined();
   });
@@ -157,6 +178,142 @@ describe("order buttons", () => {
     await bot.handleUpdate(press(ADMIN, "order:accept:not-a-uuid"));
     expect(answerOf(sent)).toMatchObject({ text: "Неизвестное действие." });
     expect(deps.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("escalated orders", () => {
+  it("tell the admin chat when a handed-over order is accepted after all", async () => {
+    const escalated = { ...VIEW, escalatedAt: "2026-11-05T13:15:00Z" };
+    const { bot, deps } = setup({ loadOrder: vi.fn(async () => escalated) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    expect(deps.reportEscalationAccepted).toHaveBeenCalledWith(escalated);
+  });
+
+  it("stay quiet for an order that was never handed over, or on other buttons", async () => {
+    const { bot, deps } = setup();
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    const escalated = setup({ loadOrder: vi.fn(async () => ({ ...VIEW, escalatedAt: "2026-11-05T13:15:00Z" })) });
+    await escalated.bot.handleUpdate(press(ADMIN, buildOrderCallback("deliver", ORDER_ID)));
+    expect(deps.reportEscalationAccepted).not.toHaveBeenCalled();
+    expect(escalated.deps.reportEscalationAccepted).not.toHaveBeenCalled();
+  });
+
+  it("do not let a failed admin report break the button", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bot, sent } = setup({
+      loadOrder: vi.fn(async () => ({ ...VIEW, escalatedAt: "2026-11-05T13:15:00Z" })),
+      reportEscalationAccepted: vi.fn(async () => Promise.reject(new Error("telegram down"))),
+    });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    expect(sent.some((s) => s.method === "editMessageText")).toBe(true);
+    error.mockRestore();
+  });
+});
+
+describe("roles", () => {
+  it("lets a courier accept", async () => {
+    const { bot, deps } = setup({ loadOrder: vi.fn(async () => VIEW) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("accept", ORDER_ID)));
+    expect(deps.apply).toHaveBeenCalledWith(ORDER_ID, "accept", { telegramId: COURIER, name: "Курьер" }, undefined);
+  });
+
+  it("lets the courier who accepted mark delivery, only on their own order", async () => {
+    const { bot, deps } = setup();
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("deliver", ORDER_ID)));
+    expect(deps.apply).toHaveBeenCalledWith(ORDER_ID, "deliver", { telegramId: COURIER, name: "Курьер" }, COURIER);
+  });
+
+  it("does not let another courier mark delivery", async () => {
+    const { bot, deps, sent } = setup();
+    await bot.handleUpdate(press(OTHER_COURIER, buildOrderCallback("deliver", ORDER_ID)));
+    expect(deps.apply).not.toHaveBeenCalled();
+    expect(answerOf(sent)).toMatchObject({ text: "Отметить доставку может только принявший курьер или админ.", show_alert: true });
+  });
+
+  it("lets an admin mark delivery of anyone's order", async () => {
+    const { bot, deps } = setup();
+    await bot.handleUpdate(press(ADMIN, buildOrderCallback("deliver", ORDER_ID)));
+    expect(deps.apply).toHaveBeenCalledWith(ORDER_ID, "deliver", { telegramId: ADMIN, name: "Админ" }, undefined);
+  });
+
+  it.each(["cancel", "notify"] as const)("does not let a courier %s", async (action) => {
+    const { bot, deps, sent } = setup();
+    await bot.handleUpdate(press(COURIER, buildOrderCallback(action, ORDER_ID)));
+    expect(deps.apply).not.toHaveBeenCalled();
+    expect(deps.notifyClient).not.toHaveBeenCalled();
+    expect(answerOf(sent)).toMatchObject({ text: "Это может только админ.", show_alert: true });
+  });
+
+  it("offers new orders accept, refuse and admin cancel", async () => {
+    const { bot, sent } = setup({ loadOrder: vi.fn(async () => NEW_VIEW) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("refuse", ORDER_ID)));
+    expect(buttonsOf(sent)).toEqual(["✅ Принять", "🙅 Отказаться", "❌ Отменить заказ"]);
+  });
+});
+
+describe("refuse button", () => {
+  it("records the refusal, asks the courier for a reason in a reply and keeps the order open", async () => {
+    const { bot, deps, sent } = setup({ loadOrder: vi.fn(async () => NEW_VIEW) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("refuse", ORDER_ID), "ivan"));
+
+    expect(deps.decline).toHaveBeenCalledWith(ORDER_ID, { telegramId: COURIER, name: "Курьер" });
+    expect(deps.apply).not.toHaveBeenCalled();
+    expect(deps.notifyClient).not.toHaveBeenCalled();
+    expect(answerOf(sent)).toMatchObject({ text: "Отказ записан. Напишите причину ответом на сообщение бота." });
+
+    const prompt = sent.find((s) => s.method === "sendMessage")?.payload;
+    expect(prompt).toMatchObject({
+      chat_id: -100,
+      text: "@ivan, напишите причину отказа от заказа №12 ответом на это сообщение.",
+      reply_parameters: { message_id: 55 },
+      reply_markup: { force_reply: true, selective: true },
+    });
+    expect(deps.saveDeclinePrompt).toHaveBeenCalledWith(ORDER_ID, COURIER, { chatId: -100, messageId: 77 });
+    expect(editOf(sent)).toBeDefined();
+  });
+
+  it("mentions a courier without a username by link", async () => {
+    const { bot, sent } = setup({ loadOrder: vi.fn(async () => NEW_VIEW) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("refuse", ORDER_ID)));
+    const prompt = sent.find((s) => s.method === "sendMessage")?.payload;
+    expect(prompt?.text).toContain(`<a href="tg://user?id=${COURIER}">Курьер</a>`);
+  });
+
+  it("lets an admin refuse too", async () => {
+    const { bot, deps } = setup({ loadOrder: vi.fn(async () => NEW_VIEW) });
+    await bot.handleUpdate(press(ADMIN, buildOrderCallback("refuse", ORDER_ID)));
+    expect(deps.decline).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["already", "Вы уже отказались от этого заказа."],
+    ["not_open", "Заказ уже не новый — отказываться не от чего."],
+    ["not_found", "Заказ не найден."],
+    ["error", "Не удалось выполнить действие. Попробуйте ещё раз."],
+  ] as const)("answers %s without asking for a reason", async (result, text) => {
+    const { bot, deps, sent } = setup({ decline: vi.fn(async () => result) });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("refuse", ORDER_ID)));
+    expect(answerOf(sent)).toMatchObject({ text, show_alert: true });
+    expect(sent.some((s) => s.method === "sendMessage")).toBe(false);
+    expect(deps.saveDeclinePrompt).not.toHaveBeenCalled();
+  });
+
+  it("keeps the refusal when the prompt cannot be sent", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bot, deps, sent } = setup({
+      loadOrder: vi.fn(async () => NEW_VIEW),
+      saveDeclinePrompt: vi.fn(async () => Promise.reject(new Error("db down"))),
+    });
+    await bot.handleUpdate(press(COURIER, buildOrderCallback("refuse", ORDER_ID)));
+    expect(deps.decline).toHaveBeenCalled();
+    expect(editOf(sent)).toBeDefined();
+    error.mockRestore();
+  });
+
+  it("refuses a stranger", async () => {
+    const { bot, deps } = setup();
+    await bot.handleUpdate(press(STRANGER, buildOrderCallback("refuse", ORDER_ID)));
+    expect(deps.decline).not.toHaveBeenCalled();
   });
 });
 

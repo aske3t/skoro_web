@@ -1,9 +1,19 @@
 import { InlineKeyboard, type Bot, type Context } from "grammy";
+import type { CancelCheck, ClientCancelResult } from "../../orders/client-cancel.ts";
 import type { ClientOptionSummary } from "../../orders/options.ts";
 import type { RecentOrder } from "../../orders/queries.ts";
 import type { ClientContact, RedeemResult } from "../contacts.ts";
 import { parseInviteStart } from "../invite.ts";
-import { clientKeyboard, formatProfile, formatRecentOrders, guestKeyboard, MENU, TEXT } from "./texts.ts";
+import {
+  cancelConfirmKeyboard,
+  clientKeyboard,
+  formatProfile,
+  formatRecentOrders,
+  guestKeyboard,
+  MENU,
+  recentOrdersKeyboard,
+  TEXT,
+} from "./texts.ts";
 import { telegramErrorText } from "../telegram-errors.ts";
 
 const INVITE_PREFIX = "inv_";
@@ -25,7 +35,13 @@ export type ClientDeps = {
   /** Адрес формы опции; `null` — не задан `APP_URL`. */
   orderUrl: (clientOptionId: string) => string | null;
   listRecentOrders: (clientId: string) => Promise<RecentOrder[]>;
+  checkCancel: (clientId: string, orderId: string) => Promise<CancelCheck | null>;
+  cancelOrder: (clientId: string, orderId: string) => Promise<ClientCancelResult>;
+  /** Сообщение и письмо клиенту, правка карточки в группе, упоминание курьера. */
+  afterCancel: (orderId: string) => Promise<void>;
 };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Сбой БД: клиент получает понятный ответ, а не молчание бота. */
 async function safely(ctx: Context, handler: () => Promise<unknown>): Promise<void> {
@@ -131,7 +147,8 @@ export function registerClientCommands(bot: Bot, deps: ClientDeps): void {
         await ctx.reply(TEXT.notConnected, { reply_markup: guestKeyboard() });
         return;
       }
-      await ctx.reply(formatRecentOrders(await deps.listRecentOrders(contact.clientId)));
+      const orders = await deps.listRecentOrders(contact.clientId);
+      await ctx.reply(formatRecentOrders(orders), { reply_markup: recentOrdersKeyboard(orders) });
     }),
   );
 
@@ -142,6 +159,52 @@ export function registerClientCommands(bot: Bot, deps: ClientDeps): void {
       else await ctx.reply(TEXT.notConnected, { reply_markup: guestKeyboard() });
     }),
   );
+
+  // Отмена заказа клиентом (ADR-0005 §4): кнопка → подтверждение → правило проверяется заново.
+  chat.callbackQuery(/^cc:(ask|yes|no):(.+)$/, async (ctx) => {
+    const [, step, orderId] = ctx.match;
+    const answer = (text?: string, alert = false) =>
+      ctx.answerCallbackQuery(text ? { text, show_alert: alert } : undefined).catch(() => {});
+    if (!UUID_RE.test(orderId)) return answer(TEXT.cancelNotFound, true);
+
+    try {
+      const contact = await deps.findContact(ctx.from.id);
+      if (!contact) return answer(TEXT.notConnected, true);
+
+      if (step === "no") {
+        await answer();
+        await ctx.editMessageText(TEXT.cancelKept);
+        return;
+      }
+
+      if (step === "ask") {
+        const check = await deps.checkCancel(contact.clientId, orderId);
+        if (!check) return answer(TEXT.cancelNotFound, true);
+        if (check.rule === "closed") return answer(TEXT.cancelClosed, true);
+        if (check.rule !== "ok") return answer(TEXT.cancelManager, true);
+        await answer();
+        await ctx.reply(TEXT.cancelAsk(check.number), { reply_markup: cancelConfirmKeyboard(orderId) });
+        return;
+      }
+
+      const result = await deps.cancelOrder(contact.clientId, orderId);
+      if (result.code === "not_found") return answer(TEXT.cancelNotFound, true);
+      if (result.code === "forbidden") {
+        await answer();
+        await ctx.editMessageText(result.rule === "closed" ? TEXT.cancelClosed : TEXT.cancelManager);
+        return;
+      }
+      await answer();
+      await ctx.editMessageText(TEXT.cancelDone(result.number));
+      // Отмена уже записана: сбой уведомлений её не отменяет.
+      await deps.afterCancel(orderId).catch((error: unknown) => {
+        console.error("[telegram:client] after cancel failed:", error instanceof Error ? error.message : error);
+      });
+    } catch (error) {
+      console.error("[telegram:client] cancel failed:", error instanceof Error ? error.message : error);
+      await answer(TEXT.unavailable, true);
+    }
+  });
 
   chat.on("message", (ctx) => safely(ctx, () => replyWithMenu(ctx, ctx.from.id, TEXT.chooseFromMenu)));
 }

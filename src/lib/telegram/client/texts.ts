@@ -1,4 +1,5 @@
-import { Keyboard } from "grammy";
+import { InlineKeyboard, Keyboard } from "grammy";
+import { clientCancelRule } from "../../orders/client-cancel.ts";
 import { formatPragueDateTime } from "../../orders/prague-time.ts";
 import type { RecentOrder } from "../../orders/queries.ts";
 import type { ClientContact } from "../contacts.ts";
@@ -39,6 +40,15 @@ export const TEXT = {
   greeting: (clientName: string) => `Здравствуйте, ${clientName}`,
   comingSoon: "Появится на следующем шаге.",
   noOrders: "Заказов пока нет. Нажмите «🆕 Новый заказ».",
+  cancelAsk: (number: number | null) => `Отменить заказ${number !== null ? ` №${number}` : ""}?`,
+  cancelDone: (number: number | null) => `Заказ${number !== null ? ` №${number}` : ""} отменён.`,
+  cancelKept: "Хорошо, заказ остаётся в силе.",
+  cancelManager: `Этот заказ можно отменить только через менеджера: ${SUPPORT_PHONE}`,
+  cancelClosed: "Заказ уже завершён или отменён.",
+  cancelNotFound: "Заказ не найден.",
+  cancelYes: "Да, отменить",
+  cancelNo: "Нет",
+  cancelButton: (number: number | null) => `❌ Отменить №${number ?? "—"}`,
   orderReceived: (number: number | null) => `Заказ${orderNumber(number)} получен, ждёт подтверждения`,
   // Статусы заказа клиенту (ADR-0006 §7). Отклонение и отмена — одно сообщение.
   orderStatus: {
@@ -68,17 +78,36 @@ export function formatProfile(contact: ClientContact): string {
   ].join("\n");
 }
 
-export function formatRecentOrders(orders: RecentOrder[]): string {
+const cancelRuleOf = (order: RecentOrder, now: Date) =>
+  clientCancelRule({ status: order.status, scheduledFor: order.scheduledFor, slotSlug: order.slotSlug }, now);
+
+export function formatRecentOrders(orders: RecentOrder[], now = new Date()): string {
   if (orders.length === 0) return TEXT.noOrders;
-  const blocks = orders.map((order) =>
-    [
+  const blocks = orders.map((order) => {
+    const lines = [
       `№${order.number ?? "—"} · ${order.optionName ?? "Заказ"}`,
       `Когда: ${order.scheduledFor ? formatPragueDateTime(new Date(order.scheduledFor)) : "как можно скорее"}`,
       `Статус: ${STATUS_LABEL[order.status] ?? order.status}`,
       `Цена: ${order.price !== null ? `${order.price} Kč` : "—"}`,
-    ].join("\n"),
-  );
+    ];
+    const rule = cancelRuleOf(order, now);
+    if (rule === "express" || rule === "too_late") lines.push("Отменить — только через менеджера");
+    return lines.join("\n");
+  });
   return [`Последние заказы (${orders.length}):`, ...blocks].join("\n\n");
+}
+
+/** Кнопки отмены — только у заказов, которые клиент может отменить сейчас (ADR-0005 §4). */
+export function recentOrdersKeyboard(orders: RecentOrder[], now = new Date()): InlineKeyboard | undefined {
+  const cancellable = orders.filter((order) => cancelRuleOf(order, now) === "ok");
+  if (cancellable.length === 0) return undefined;
+  const keyboard = new InlineKeyboard();
+  for (const order of cancellable) keyboard.text(TEXT.cancelButton(order.number), `cc:ask:${order.id}`).row();
+  return keyboard;
+}
+
+export function cancelConfirmKeyboard(orderId: string): InlineKeyboard {
+  return new InlineKeyboard().text(TEXT.cancelYes, `cc:yes:${orderId}`).text(TEXT.cancelNo, `cc:no:${orderId}`);
 }
 
 export function guestKeyboard(): Keyboard {

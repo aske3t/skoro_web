@@ -1,24 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { ContentPage, ctaClass } from "@/components/layout/ContentPage";
+import { CONTRACT_LEAD } from "@/lib/trust-pages";
 
-// Страница из блока доверия в футере (P-41).
-// TODO(владелец): как работаем по договору — для кого, что фиксируем, как заключить. Пока пусто, страница закрыта от поисковиков.
-const LEAD = "";
-
-export const metadata: Metadata = {
-  title: "Работаем по договору — Skoro",
-  robots: LEAD ? undefined : { index: false },
-};
+// Страница из блока доверия в футере (P-41). Текст — `lib/trust-pages.ts`; пока пусто, 404 (CURRENT §8).
+export const metadata: Metadata = { title: "Работаем по договору — Skoro" };
 
 export default function ContractPage() {
+  if (!CONTRACT_LEAD) notFound();
   return (
     <ContentPage
       backHref="/"
       backLabel="На главную"
       title="Работаем по договору"
-      lead={LEAD || "[Условия работы по договору — текст владельца]"}
+      lead={CONTRACT_LEAD}
     >
       <Link href="/#contact" className={ctaClass}>
         Обсудить договор

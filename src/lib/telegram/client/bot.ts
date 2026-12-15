@@ -1,12 +1,14 @@
 import "server-only";
 
 import { Bot } from "grammy";
+import { cancelOrderByClient, checkClientCancel } from "../../orders/client-cancel.ts";
 import { listClientOptions } from "../../orders/options.ts";
 import { listRecentOrders } from "../../orders/queries.ts";
 import { createAdminClient } from "../../supabase/admin.ts";
 import { TELEGRAM_CLIENT_OPTIONS } from "../api-config.ts";
 import { buildAppUrl } from "../app-url.ts";
 import { botApi } from "../bot-api.ts";
+import { afterClientCancel } from "../client-cancel-effects.ts";
 import { findClientContact, logoutContact, redeemInvite } from "../contacts.ts";
 import { telegramErrorText } from "../telegram-errors.ts";
 import { registerUserTracking, touchTelegramUser } from "../telegram-users.ts";
@@ -48,6 +50,9 @@ export function createClientBot(): Bot {
       return appUrl ? buildAppUrl(appUrl, `/tg/order/${clientOptionId}`) : null;
     },
     listRecentOrders: (clientId) => listRecentOrders(createAdminClient(), clientId),
+    checkCancel: (clientId, orderId) => checkClientCancel(createAdminClient(), clientId, orderId, new Date()),
+    cancelOrder: (clientId, orderId) => cancelOrderByClient(createAdminClient(), { clientId, orderId, now: new Date() }),
+    afterCancel: (orderId) => afterClientCancel(createAdminClient(), orderId),
   });
 
   // Без обработчика grammY при ошибке в хендлере останавливает polling, и бот «молчит».
