@@ -97,8 +97,12 @@ export function orderStatusNotes(order: OrderView): string[] {
   }
   if (order.deliveredAt) notes.push(`📦 Доставлен${by("delivered")} · ${at(order.deliveredAt)}`);
   if (order.cancelledAt) {
-    const when = order.acceptedAt ? "" : " до принятия";
-    notes.push(`❌ Отменён${when}${by("cancelled")} · ${at(order.cancelledAt)}`);
+    if (order.cancelledBy === "client") {
+      notes.push(`❌ Отменён клиентом · ${at(order.cancelledAt)}`);
+    } else {
+      const when = order.acceptedAt ? "" : " до принятия";
+      notes.push(`❌ Отменён${when}${by("cancelled")} · ${at(order.cancelledAt)}`);
+    }
   }
   return notes;
 }

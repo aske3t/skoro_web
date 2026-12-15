@@ -101,6 +101,7 @@ describe("card after a button press", () => {
     acceptedAt: "2026-11-05T13:05:00Z",
     deliveredAt: null,
     cancelledAt: null,
+    cancelledBy: null,
     handledByName: "Админ <1>",
     contactTelegramId: 42,
     contactEmail: null,
@@ -140,6 +141,11 @@ describe("card after a button press", () => {
     const cancelled = { ...VIEW, status: "cancelled" as const, cancelledAt: "2026-11-05T15:00:00Z" };
     expect(orderStatusNotes({ ...cancelled, acceptedAt: null }).at(-1)).toMatch(/^❌ Отменён до принятия/);
     expect(orderStatusNotes(cancelled).at(-1)).toMatch(/^❌ Отменён: /);
+  });
+
+  it("says when the client cancelled", () => {
+    const cancelled = { ...VIEW, status: "cancelled" as const, cancelledAt: "2026-11-05T15:00:00Z", cancelledBy: "client" };
+    expect(orderStatusNotes(cancelled).at(-1)).toBe("❌ Отменён клиентом · 05.11.2026, 16:00");
   });
 
   it("marks an order handed over to the manager", () => {

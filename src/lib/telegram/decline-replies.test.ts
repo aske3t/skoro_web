@@ -21,6 +21,7 @@ const ORDER: OrderView = {
   acceptedAt: null,
   deliveredAt: null,
   cancelledAt: null,
+  cancelledBy: null,
   handledByName: null,
   contactTelegramId: 42,
   contactEmail: null,

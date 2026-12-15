@@ -26,6 +26,7 @@ const VIEW: OrderView = {
   acceptedAt: "2026-11-05T13:05:00Z",
   deliveredAt: null,
   cancelledAt: null,
+  cancelledBy: null,
   handledByName: "Админ",
   contactTelegramId: 42,
   contactEmail: null,
