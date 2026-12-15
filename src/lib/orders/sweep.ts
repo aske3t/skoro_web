@@ -12,6 +12,10 @@ export const CARD_RESEND_AFTER_MS = 60_000;
 export const CARD_MAX_ATTEMPTS = 5;
 /** Курьер не ответил причиной за это время — админам уходит «причина не указана». */
 export const DECLINE_REASON_WAIT_MS = 5 * 60_000;
+/** Новый заказ, который никто не принял за это время, передаётся менеджеру (ADR-0006 §9, правило 1). */
+export const ESCALATE_AFTER_MS = 10 * 60_000;
+/** Сколько раз обход пробует сообщить админам о передаче. */
+export const ESCALATION_MAX_ATTEMPTS = 5;
 
 export function cutoff(now: Date, ageMs: number): string {
   return new Date(now.getTime() - ageMs).toISOString();
@@ -75,4 +79,62 @@ export async function findDeclinesWithoutReason(
     .filter((row) => !reported.has(`${row.order_id}/decline:${row.courier_tg_id}`))
     .slice(0, limit)
     .map((row) => ({ orderId: row.order_id, courierTgId: row.courier_tg_id, courierName: row.courier_name }));
+}
+
+/** Правило 1, шаг 1 — новые заказы старше 10 минут, ещё не переданные менеджеру. */
+export async function findOrdersToEscalate(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
+  const { data, error } = await db
+    .from("orders")
+    .select("id")
+    .eq("status", "new")
+    .is("escalated_at", null)
+    .not("created_via", "is", null)
+    .lt("created_at", cutoff(now, ESCALATE_AFTER_MS))
+    .order("created_at")
+    .limit(limit);
+  if (error) throw error;
+  return data.map((row) => row.id);
+}
+
+/** Условная отметка «передан менеджеру»: только у нового и ещё не переданного заказа. `false` — успели раньше. */
+export async function markEscalated(db: AdminClient, orderId: string, now: Date): Promise<boolean> {
+  const { data, error } = await db
+    .from("orders")
+    .update({ escalated_at: now.toISOString() })
+    .eq("id", orderId)
+    .eq("status", "new")
+    .is("escalated_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
+
+/**
+ * Правило 1, шаг 2 — переданные заказы, о которых админам ещё не сообщили. Отметка и сообщение разделены:
+ * если сообщение не ушло, следующий запуск дошлёт его, а не потеряет. Заказ, который уже приняли, не сообщается.
+ */
+export async function findEscalationsToReport(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
+  const candidates = await db
+    .from("orders")
+    .select("id")
+    .eq("status", "new")
+    .not("escalated_at", "is", null)
+    .gt("escalated_at", cutoff(now, DECLINE_REPORT_WINDOW_MS))
+    .order("escalated_at")
+    .limit(DECLINE_CANDIDATES_LIMIT);
+  if (candidates.error) throw candidates.error;
+  if (candidates.data.length === 0) return [];
+
+  const ids = candidates.data.map((row) => row.id);
+  const sent = await db
+    .from("notifications")
+    .select("entity_id")
+    .eq("entity", "order")
+    .eq("event", "escalated")
+    .in("entity_id", ids)
+    .not("sent_at", "is", null);
+  if (sent.error) throw sent.error;
+  const reported = new Set(sent.data.map((n) => n.entity_id));
+  return ids.filter((id) => !reported.has(id)).slice(0, limit);
 }

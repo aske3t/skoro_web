@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { argsOf, fail, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
-import { cutoff, findDeclinesWithoutReason, findOrdersWithoutCard, SWEEP_LIMIT } from "./sweep";
+import { cutoff, findDeclinesWithoutReason, findEscalationsToReport, findOrdersToEscalate, findOrdersWithoutCard, markEscalated, SWEEP_LIMIT } from "./sweep";
 
 const NOW = new Date("2026-12-15T12:00:00Z");
 
@@ -66,5 +66,45 @@ describe("findDeclinesWithoutReason", () => {
   it("throws on a database error", async () => {
     await expect(findDeclinesWithoutReason(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
     await expect(findDeclinesWithoutReason(fakeSupabase([ok([candidate("o1", 1)]), fail()]).db, NOW)).rejects.toBeTruthy();
+  });
+});
+
+describe("escalation rules", () => {
+  it("find new option orders older than 10 minutes that were not handed over", async () => {
+    const { db, queries } = fakeSupabase([ok([{ id: "o1" }])]);
+    expect(await findOrdersToEscalate(db, NOW)).toEqual(["o1"]);
+    expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
+    expect(hasCall(queries[0], "is", "escalated_at", null)).toBe(true);
+    expect(hasCall(queries[0], "not", "created_via", "is", null)).toBe(true);
+    expect(argsOf(queries[0], "lt")).toEqual(["created_at", "2026-12-15T11:50:00.000Z"]);
+  });
+
+  it("mark a handover only once and only while the order is new", async () => {
+    const { db, queries } = fakeSupabase([ok({ id: "o1" })]);
+    expect(await markEscalated(db, "o1", NOW)).toBe(true);
+    expect(argsOf(queries[0], "update")).toEqual([{ escalated_at: NOW.toISOString() }]);
+    expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
+    expect(hasCall(queries[0], "is", "escalated_at", null)).toBe(true);
+    expect(await markEscalated(fakeSupabase([ok(null)]).db, "o1", NOW)).toBe(false);
+  });
+
+  it("report only handovers the admins have not heard about", async () => {
+    const { db, queries } = fakeSupabase([ok([{ id: "o1" }, { id: "o2" }]), ok([{ entity_id: "o1" }])]);
+    expect(await findEscalationsToReport(db, NOW)).toEqual(["o2"]);
+    expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
+    expect(hasCall(queries[0], "not", "escalated_at", "is", null)).toBe(true);
+    expect(hasCall(queries[1], "eq", "event", "escalated")).toBe(true);
+  });
+
+  it("skip the notification lookup when nothing was handed over", async () => {
+    const { db, queries } = fakeSupabase([ok([])]);
+    expect(await findEscalationsToReport(db, NOW)).toEqual([]);
+    expect(queries).toHaveLength(1);
+  });
+
+  it("throw on database errors", async () => {
+    await expect(findOrdersToEscalate(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
+    await expect(markEscalated(fakeSupabase([fail()]).db, "o1", NOW)).rejects.toBeTruthy();
+    await expect(findEscalationsToReport(fakeSupabase([ok([{ id: "o1" }]), fail()]).db, NOW)).rejects.toBeTruthy();
   });
 });

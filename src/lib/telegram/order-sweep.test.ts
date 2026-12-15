@@ -4,19 +4,31 @@ vi.mock("../orders/sweep.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../orders/sweep.ts")>()),
   findOrdersWithoutCard: vi.fn(),
   findDeclinesWithoutReason: vi.fn(),
+  findOrdersToEscalate: vi.fn(),
+  markEscalated: vi.fn(),
+  findEscalationsToReport: vi.fn(),
 }));
-vi.mock("../notifications/deliver.ts", () => ({ deliverOnce: vi.fn() }));
+vi.mock("../notifications/deliver.ts", () => ({ deliverOnce: vi.fn(), listNotifications: vi.fn(async () => []) }));
+vi.mock("./bot-api.ts", () => ({ botApi: vi.fn(() => ({})) }));
+vi.mock("./order-callbacks.ts", () => ({ renderOrderCard: vi.fn() }));
 vi.mock("../orders/status.ts", () => ({ loadOrderView: vi.fn() }));
 vi.mock("../orders/queries.ts", () => ({ saveOrderMessage: vi.fn() }));
 vi.mock("./order-messages.ts", () => ({ sendOrderCard: vi.fn() }));
-vi.mock("./order-admin.ts", () => ({ reportDecline: vi.fn() }));
+vi.mock("./order-admin.ts", () => ({ reportDecline: vi.fn(), reportEscalation: vi.fn() }));
 
 import { deliverOnce } from "../notifications/deliver.ts";
 import { saveOrderMessage } from "../orders/queries.ts";
 import { loadOrderView, type OrderView } from "../orders/status.ts";
-import { findDeclinesWithoutReason, findOrdersWithoutCard } from "../orders/sweep.ts";
+import {
+  findDeclinesWithoutReason,
+  findEscalationsToReport,
+  findOrdersToEscalate,
+  findOrdersWithoutCard,
+  markEscalated,
+} from "../orders/sweep.ts";
 import type { AdminClient } from "../supabase/admin.ts";
-import { reportDecline } from "./order-admin.ts";
+import { reportDecline, reportEscalation } from "./order-admin.ts";
+import { renderOrderCard } from "./order-callbacks.ts";
 import { sendOrderCard } from "./order-messages.ts";
 import { runOrderSweep } from "./order-sweep";
 
@@ -28,6 +40,10 @@ beforeEach(() => {
   vi.stubEnv("TELEGRAM_CHAT_ID", "-100");
   vi.mocked(findOrdersWithoutCard).mockResolvedValue(["o1"]);
   vi.mocked(findDeclinesWithoutReason).mockResolvedValue([]);
+  vi.mocked(findOrdersToEscalate).mockResolvedValue([]);
+  vi.mocked(findEscalationsToReport).mockResolvedValue([]);
+  vi.mocked(markEscalated).mockResolvedValue(true);
+  vi.mocked(reportEscalation).mockResolvedValue("sent");
   vi.mocked(reportDecline).mockResolvedValue("sent");
   vi.mocked(loadOrderView).mockResolvedValue(VIEW);
   vi.mocked(sendOrderCard).mockResolvedValue({ chatId: -100, messageId: 55 });
@@ -44,7 +60,7 @@ afterEach(() => {
 
 describe("runOrderSweep — card resend", () => {
   it("resends a missing card once, through notifications, and saves where it is", async () => {
-    expect(await runOrderSweep(db, NOW)).toEqual({ cardsResent: 1, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 1, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 });
     expect(deliverOnce).toHaveBeenCalledWith(
       db,
       { entity: "order", entityId: "o1", event: "card", channel: "telegram" },
@@ -64,14 +80,14 @@ describe("runOrderSweep — card resend", () => {
       .mockResolvedValueOnce("exhausted")
       .mockResolvedValueOnce("busy")
       .mockResolvedValueOnce("already_sent");
-    expect(await runOrderSweep(db, NOW)).toEqual({ cardsResent: 0, cardsFailed: 1, cardsGivenUp: 1, declinesReported: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 1, cardsGivenUp: 1, declinesReported: 0 });
   });
 
   it("goes on with the next order when one throws", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(findOrdersWithoutCard).mockResolvedValue(["o1", "o2"]);
     vi.mocked(deliverOnce).mockRejectedValueOnce(new Error("db down")).mockResolvedValueOnce("sent");
-    expect(await runOrderSweep(db, NOW)).toEqual({ cardsResent: 1, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 1, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0 });
     error.mockRestore();
   });
 
@@ -87,14 +103,14 @@ describe("runOrderSweep — card resend", () => {
         return "failed";
       }
     });
-    expect(await runOrderSweep(db, NOW)).toEqual({ cardsResent: 0, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0 });
     expect(String(thrown)).toContain("order not found");
     expect(sendOrderCard).not.toHaveBeenCalled();
   });
 
   it("does nothing when there is nothing to do", async () => {
     vi.mocked(findOrdersWithoutCard).mockResolvedValue([]);
-    expect(await runOrderSweep(db, NOW)).toEqual({ cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 });
     expect(deliverOnce).not.toHaveBeenCalled();
   });
 });
@@ -125,6 +141,45 @@ describe("runOrderSweep — refusals without a reason", () => {
     vi.mocked(reportDecline).mockResolvedValueOnce("already_sent").mockRejectedValueOnce(new Error("telegram down"));
     expect(await runOrderSweep(db, NOW)).toMatchObject({ declinesReported: 0 });
     expect(reportDecline).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
+});
+
+describe("runOrderSweep — handover to the manager", () => {
+  beforeEach(() => vi.mocked(findOrdersWithoutCard).mockResolvedValue([]));
+
+  it("marks overdue orders, reports them once and refreshes the card", async () => {
+    vi.mocked(findOrdersToEscalate).mockResolvedValue(["o1"]);
+    vi.mocked(findEscalationsToReport).mockResolvedValue(["o1"]);
+    vi.mocked(loadOrderView).mockResolvedValue({ ...VIEW, tgChatId: -100, tgMessageId: 55 } as OrderView);
+
+    expect(await runOrderSweep(db, NOW)).toMatchObject({ escalated: 1 });
+    expect(markEscalated).toHaveBeenCalledWith(db, "o1", NOW);
+    expect(reportEscalation).toHaveBeenCalledWith(db, expect.objectContaining({ id: "o1" }), 5);
+    expect(renderOrderCard).toHaveBeenCalledWith(expect.anything(), { chatId: -100, messageId: 55 }, expect.anything(), []);
+  });
+
+  it("does not refresh a card that never reached the group", async () => {
+    vi.mocked(findEscalationsToReport).mockResolvedValue(["o1"]);
+    vi.mocked(loadOrderView).mockResolvedValue({ ...VIEW, tgChatId: null, tgMessageId: null } as OrderView);
+    expect(await runOrderSweep(db, NOW)).toMatchObject({ escalated: 1 });
+    expect(renderOrderCard).not.toHaveBeenCalled();
+  });
+
+  it("leaves a failed report for the next run", async () => {
+    vi.mocked(findEscalationsToReport).mockResolvedValue(["o1"]);
+    vi.mocked(loadOrderView).mockResolvedValue({ ...VIEW, tgChatId: -100, tgMessageId: 55 } as OrderView);
+    vi.mocked(reportEscalation).mockResolvedValue("failed");
+    expect(await runOrderSweep(db, NOW)).toMatchObject({ escalated: 0 });
+    expect(renderOrderCard).not.toHaveBeenCalled();
+  });
+
+  it("goes on after a failure", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(findOrdersToEscalate).mockResolvedValue(["o1", "o2"]);
+    vi.mocked(markEscalated).mockRejectedValueOnce(new Error("db down")).mockResolvedValueOnce(true);
+    await runOrderSweep(db, NOW);
+    expect(markEscalated).toHaveBeenCalledTimes(2);
     error.mockRestore();
   });
 });
