@@ -148,3 +148,32 @@ where n.nspname = 'public';
   ```
 
   Ожидается `usage = false` для `cron` и `vault`; для `net` — `true` (см. выше).
+
+## 9. Админка клиентов: миграция `20261215210000_client_admin` (ADR-0007 §6, P-53)
+
+> **Статус на 2026-12-15: написана, к удалённой БД не применена.** Проверена на локальном Postgres (PGlite) со всей цепочкой миграций, роли и default privileges — как в Supabase: 50 проверок миграции и 8 проверок стыка с `lib/clients`. Одновременный вызов с двух соединений не проверялся: PGlite держит одно.
+
+| Объект | anon, authenticated | service_role |
+|---|---|---|
+| `admin_create_client(jsonb)` (`security definer`, `search_path = ''`) | нет `execute` | `execute` |
+| `clients`: `created_by_tg_id`, `updated_at`, `updated_by_tg_id` | нет доступа, как ко всей таблице | чтение и запись |
+| `client_contacts`, `client_options`: `updated_at`, `updated_by_tg_id`; `client_locations`: ещё и `active` | нет доступа | чтение и запись |
+| `leads`: `client_id`, `tg_chat_id`, `tg_message_id` | нет доступа | чтение и запись |
+
+- **Граница доступа — сервер.** Функция не проверяет, что `created_by_tg_id` — админ: её вызывает только `service_role`, а права проверяет `requireAdmin` (`src/lib/clients/require-admin.ts`) первой строкой каждого Server Action.
+- **Атомарность.** Сбой на контакте, точке, опции или заявке не оставляет ни клиента, ни его частей. Две попытки создать клиента из одной заявки встают в очередь на `select … for update`, вторая получает `lead_already_linked`.
+- **Повтор с тем же `client.id`** возвращает уже созданного клиента и ничего не пишет: двойное нажатие и потерянный ответ не создают второго.
+- **Изменения существующих таблиц** — только новые колонки: допускают `null` или имеют default. **[Факт]** Код `main` читает `leads` и таблицы клиентов своими списками колонок, сниппеты `ops/clients.md` работают без изменений.
+- **Удаление клиента** обнуляет `leads.client_id`, заявка остаётся.
+- **Проверка после применения** (SQL Editor):
+
+  ```sql
+  select r.rolname as role,
+         has_function_privilege(r.rolname, 'public.admin_create_client(jsonb)', 'execute') as can_create,
+         has_table_privilege(r.rolname, 'public.clients', 'select') as reads_clients
+  from pg_roles r
+  where r.rolname in ('anon', 'authenticated', 'service_role')
+  order by 1;
+  ```
+
+  Ожидается `true` в обоих столбцах только у `service_role`.

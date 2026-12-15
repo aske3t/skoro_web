@@ -1,8 +1,9 @@
 # Клиенты: SQL-сниппеты для владельца
 
-> Клиентов заводит владелец (ADR-0006 §1). Сниппеты выполняются в Supabase → SQL Editor.
+> **Запасной путь.** Клиентов заводят и правят админы в Mini App служебного бота (ADR-0007); пока админка не выпущена — владелец этими сниппетами. Выполняются в Supabase → SQL Editor.
 > ⚠️ Репозиторий публичный: реальные данные клиентов подставляй только в SQL Editor и не сохраняй в этом файле.
 > ⚠️ База общая для прода и Preview: изменения действуют сразу.
+> ⚠️ Нужна миграция `20261215210000_client_admin`. `updated_at = now()` в сниппетах правки не убирай: по нему открытая у админа форма узнаёт, что данные уже изменились, и не затирает их.
 
 Выполняй по одному блоку: SQL Editor показывает результат только последнего запроса. `id` из ответа нужен в следующих блоках.
 
@@ -74,7 +75,8 @@ update public.client_options
 set tariff_params = '{
   "default": {"express": 220, "slot_3h": 170, "slot_day": 140},
   "byLocation": {"<location_id>": {"express": 200}}
-}'::jsonb
+}'::jsonb,
+    updated_at = now()
 where client_id = '<client_id>'
   and option_id = (select id from public.service_options where slug = 'city_delivery');
 ```
@@ -83,7 +85,8 @@ where client_id = '<client_id>'
 
 ```sql
 update public.client_options
-set form_defaults = '{"pickupLocationId": "<location_id>"}'::jsonb
+set form_defaults = '{"pickupLocationId": "<location_id>"}'::jsonb,
+    updated_at = now()
 where client_id = '<client_id>'
   and option_id = (select id from public.service_options where slug = 'city_delivery');
 ```
@@ -143,7 +146,8 @@ where client_id = '<client_id>';
 
 ```sql
 update public.client_options
-set tariff_params = '{"default": {"express": 230, "slot_3h": 175, "slot_day": 145}}'::jsonb
+set tariff_params = '{"default": {"express": 230, "slot_3h": 175, "slot_day": 145}}'::jsonb,
+    updated_at = now()
 where client_id = '<client_id>'
   and option_id = (select id from public.service_options where slug = 'city_delivery');
 ```
@@ -151,16 +155,30 @@ where client_id = '<client_id>'
 **Заблокировать клиента** (заказы создавать нельзя, история сохраняется):
 
 ```sql
-update public.clients set status = 'blocked' where id = '<client_id>';
+update public.clients set status = 'blocked', updated_at = now() where id = '<client_id>';
 ```
 
 **Отключить опцию у клиента:**
 
 ```sql
 update public.client_options
-set active = false
+set active = false, updated_at = now()
 where client_id = '<client_id>'
   and option_id = (select id from public.service_options where slug = 'city_delivery');
+```
+
+**Отключить точку** (в форме заказа её не будет, старые заказы не меняются; форма учитывает это с шага 4 админки):
+
+```sql
+update public.client_locations set active = false, updated_at = now() where id = '<location_id>';
+```
+
+**Кто и когда менял клиента** (`null` — через SQL):
+
+```sql
+select name, status, created_at, created_by_tg_id, updated_at, updated_by_tg_id
+from public.clients
+where id = '<client_id>';
 ```
 
 ## 8. Проверки пилота и уборка

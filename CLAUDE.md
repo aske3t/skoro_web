@@ -50,7 +50,7 @@ npx supabase gen types typescript --project-id ukdxpdprxkcslydfobno > /tmp/db.ts
   - `tg/` — Mini App клиентского бота: свой layout без шапки и футера, тема Telegram;
   - route handlers `auth/*`, `api/telegram/*` — вне обеих групп.
 - `src/components/` — `sections/` (лендинг), `calculator/`, `account/` (ЛК), `layout/`, `ui/`.
-- `src/lib/` — `supabase/` (клиенты: browser, server, middleware, `admin.ts` server-only), `leads/` (контактная форма), `newsletter/`, `email/`, `telegram/` (боты), `pricing/`, `calculator/`, `account/`, `maps/`.
+- `src/lib/` — `supabase/` (клиенты: browser, server, middleware, `admin.ts` server-only), `leads/` (контактная форма), `clients/` (админка клиентов, ADR-0007), `newsletter/`, `email/`, `telegram/` (боты), `pricing/`, `calculator/`, `account/`, `maps/`.
 - `src/types/database.ts` — сгенерированные типы Supabase.
 - `supabase/migrations/` — источник истины схемы (ADR-0002): `create_leads`, baseline `remote_schema`, `harden_public_access`, расширения `leads_*`, `newsletter_subscribers`. Полный список — в самой папке. Аудит доступа — `docs/architecture/db-security.md`.
 
