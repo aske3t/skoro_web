@@ -105,6 +105,8 @@ export type OrderView = PlacedOrder & {
   acceptedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
+  /** `client` — отменил клиент, `admin` — админ; `null` — не отменён. */
+  cancelledBy: string | null;
   handledByName: string | null;
   contactTelegramId: number | null;
   contactEmail: string | null;
@@ -128,7 +130,7 @@ export type OrderView = PlacedOrder & {
 export type OrderDecline = { courierTgId: number; courierName: string; reason: string | null; createdAt: string };
 
 const VIEW_COLUMNS =
-  "id, number, status, price, form_data, from_address, to_address, scheduled_for, accepted_at, delivered_at, cancelled_at, " +
+  "id, number, status, price, form_data, from_address, to_address, scheduled_for, accepted_at, delivered_at, cancelled_at, cancelled_by, " +
   "handled_by_name, accepted_by_tg_id, accepted_by_name, escalated_at, tg_chat_id, tg_message_id, " +
   "clients(name), client_contacts(name, phone, email, telegram_user_id), " +
   "client_options(custom_name, service_options(name, form_kind)), " +
@@ -146,6 +148,7 @@ type ViewRow = {
   accepted_at: string | null;
   delivered_at: string | null;
   cancelled_at: string | null;
+  cancelled_by: string | null;
   handled_by_name: string | null;
   accepted_by_tg_id: number | null;
   accepted_by_name: string | null;
@@ -206,6 +209,7 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     acceptedAt: data.accepted_at,
     deliveredAt: data.delivered_at,
     cancelledAt: data.cancelled_at,
+    cancelledBy: data.cancelled_by,
     handledByName: data.handled_by_name,
     contactTelegramId: data.client_contacts?.telegram_user_id ?? null,
     contactEmail: data.client_contacts?.email ?? null,

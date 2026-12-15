@@ -45,26 +45,31 @@ export async function saveOrderMessage(
 }
 
 export type RecentOrder = {
+  id: string;
   number: number | null;
   optionName: string | null;
   scheduledFor: string | null;
   status: string;
   price: number | null;
+  /** Слаг слота — для правила отмены клиентом (экспресс не отменяется). */
+  slotSlug: string | null;
 };
 
 type RecentOrderRow = {
+  id: string;
   number: number | null;
   scheduled_for: string | null;
   status: string;
   price: number | null;
   client_options: { custom_name: string | null; service_options: { name: string } | null } | null;
+  delivery_slots: { slug: string } | null;
 };
 
 /** «Мои заказы»: последние заказы клиента (компании, а не одного контакта). */
 export async function listRecentOrders(db: AdminClient, clientId: string, limit = 10): Promise<RecentOrder[]> {
   const { data, error } = await db
     .from("orders")
-    .select("number, scheduled_for, status, price, client_options(custom_name, service_options(name))")
+    .select("id, number, scheduled_for, status, price, client_options(custom_name, service_options(name)), delivery_slots(slug)")
     .eq("client_id", clientId)
     .order("created_at", { ascending: false })
     .limit(limit)
@@ -72,10 +77,12 @@ export async function listRecentOrders(db: AdminClient, clientId: string, limit 
   if (error) throw error;
 
   return data.map((row) => ({
+    id: row.id,
     number: row.number,
     optionName: row.client_options?.custom_name ?? row.client_options?.service_options?.name ?? null,
     scheduledFor: row.scheduled_for,
     status: row.status,
     price: row.price,
+    slotSlug: row.delivery_slots?.slug ?? null,
   }));
 }
