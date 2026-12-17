@@ -46,6 +46,7 @@ returning id;
 Необязательно. Нужна, если клиент забирает отправления из постоянного места или цена зависит от точки.
 
 ```sql
+-- Необязательно: note — заметка, которую видят только админы.
 insert into public.client_locations (client_id, name, address, contact_name, contact_phone)
 values ('<client_id>', '<название точки>', '<адрес>', '<имя на точке>', '<телефон>')
 returning id;
