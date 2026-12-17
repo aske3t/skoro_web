@@ -1,4 +1,5 @@
 import { escapeHtml } from "../html.ts";
+import { STAGE_LABEL, type QuestionStatus } from "../leads/stages.ts";
 import type { LeadAction } from "./callback-data.ts";
 
 const TIME_ZONE = "Europe/Prague";
@@ -31,6 +32,13 @@ export function displayName(user: TelegramUserName): string {
 /** Строка под заявкой после обработки. Возвращает готовый HTML. */
 export function formatHandledNote(action: LeadAction, name: string, at: Date): string {
   return `${ACTION_LABEL[action]}: <b>${escapeHtml(name)}</b> · ${handledAtFormatter.format(at)}`;
+}
+
+/** Строка о статусе вопроса: у нового её нет. Возвращает готовый HTML. */
+export function formatStageNote(status: string, name: string | null, at: string | null): string | null {
+  if (status === "new" || !Object.hasOwn(STAGE_LABEL, status)) return null;
+  const who = [name && `<b>${escapeHtml(name)}</b>`, at && handledAtFormatter.format(new Date(at))].filter(Boolean);
+  return [STAGE_LABEL[status as QuestionStatus], ...who].join(" · ");
 }
 
 /** Строка о письме клиенту под заявкой (только «Взял в работу» у доставки). */

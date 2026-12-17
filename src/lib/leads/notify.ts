@@ -31,11 +31,14 @@ export type LeadNotification = Pick<
 export const LEAD_NOTIFICATION_COLUMNS =
   "id, number, created_at, kind, first_name, last_name, email, phone, message, utm, pickup_address, delivery_address, delivery_at, recipient_name, recipient_phone, payment_method, customer_type, ico, company_name, ico_verified" as const;
 
+/** Где лежит карточка заявки в группе. */
+export type LeadCard = { chatId: number; messageId: number };
+
 type LeadNotifier = (
   text: string,
   lead: LeadNotification,
   photo?: PhotoUpload,
-) => Promise<void>;
+) => Promise<LeadCard | null>;
 
 const TELEGRAM_TIMEOUT_MS = 5000;
 const TELEGRAM_PHOTO_TIMEOUT_MS = 15000;
@@ -152,7 +155,7 @@ const sendTelegram: LeadNotifier = async (text, lead, photo) => {
   const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chatId) {
     console.warn("[leads] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set, skipping notification");
-    return;
+    return null;
   }
 
   const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -172,12 +175,26 @@ const sendTelegram: LeadNotifier = async (text, lead, photo) => {
     const body = await response.text().catch(() => "");
     throw new Error(`Telegram API ${response.status}: ${body.slice(0, 200)}`);
   }
-  if (!photo) return;
 
-  // Фото — ответом на заявку. Сбой фото не отменяет уже отправленную заявку.
   const sent = (await response.json().catch(() => null)) as {
-    result?: { message_id?: number };
+    result?: { message_id?: number; chat?: { id?: number } };
   } | null;
+  const messageId = sent?.result?.message_id;
+  const sentChatId = sent?.result?.chat?.id;
+  const card = messageId && sentChatId ? { chatId: sentChatId, messageId } : null;
+
+  if (photo) {
+    // Фото — ответом на заявку. Сбой фото не отменяет уже отправленную заявку.
+    try {
+      await sendPhoto(token, chatId, photo, messageId);
+    } catch (error) {
+      console.error(`[leads] photo failed for lead ${lead.id}:`, error instanceof Error ? error.message : error);
+    }
+  }
+  return card;
+};
+
+async function sendPhoto(token: string, chatId: string, photo: PhotoUpload, replyTo?: number): Promise<void> {
   const form = new FormData();
   form.append("chat_id", chatId);
   form.append(
@@ -185,9 +202,7 @@ const sendTelegram: LeadNotifier = async (text, lead, photo) => {
     new Blob([photo.bytes as BlobPart], { type: photo.type }),
     `photo.${PHOTO_EXTENSION[photo.type]}`,
   );
-  if (sent?.result?.message_id) {
-    form.append("reply_parameters", JSON.stringify({ message_id: sent.result.message_id }));
-  }
+  if (replyTo) form.append("reply_parameters", JSON.stringify({ message_id: replyTo }));
 
   const photoResponse = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
     method: "POST",
@@ -198,13 +213,16 @@ const sendTelegram: LeadNotifier = async (text, lead, photo) => {
     const body = await photoResponse.text().catch(() => "");
     throw new Error(`Telegram sendPhoto ${photoResponse.status}: ${body.slice(0, 200)}`);
   }
-};
+}
 
 // Новые каналы (email и т.п.) добавляются сюда.
 const notifiers: LeadNotifier[] = [sendTelegram];
 
-/** Никогда не бросает: лид уже сохранён, сбой уведомления только логируем. */
-export async function notifyNewLead(lead: LeadNotification, photo?: PhotoUpload): Promise<void> {
+/**
+ * Никогда не бросает: лид уже сохранён, сбой уведомления только логируем.
+ * Возвращает место карточки в группе; `null` — карточка не ушла.
+ */
+export async function notifyNewLead(lead: LeadNotification, photo?: PhotoUpload): Promise<LeadCard | null> {
   const text = formatLeadMessage(lead);
   const results = await Promise.allSettled(notifiers.map((notify) => notify(text, lead, photo)));
   for (const result of results) {
@@ -216,4 +234,5 @@ export async function notifyNewLead(lead: LeadNotification, photo?: PhotoUpload)
       );
     }
   }
+  return results.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []))[0] ?? null;
 }

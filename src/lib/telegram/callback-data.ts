@@ -1,14 +1,16 @@
+import { MANUAL_STAGES } from "../leads/stages.ts";
+
 /**
  * callback_data кнопок: `lead:<action>:<uuid>`. Лимит Telegram — 64 байта;
- * `lead:email:` + uuid = 47.
+ * самый длинный — `lead:declined:` + uuid = 50.
  */
 
-/** Действия, меняющие статус заявки. */
+/** Действия, меняющие статус заявки на доставку. */
 export const LEAD_ACTIONS = ["take", "spam"] as const;
 export type LeadAction = (typeof LEAD_ACTIONS)[number];
 
-/** Все кнопки под заявкой: смена статуса и повтор письма клиенту. */
-export const CALLBACK_ACTIONS = [...LEAD_ACTIONS, "email"] as const;
+/** Все кнопки под заявкой: статус доставки, повтор письма клиенту, статус вопроса. */
+export const CALLBACK_ACTIONS = [...LEAD_ACTIONS, "email", ...MANUAL_STAGES] as const;
 export type CallbackAction = (typeof CALLBACK_ACTIONS)[number];
 
 export type ParsedCallback = {

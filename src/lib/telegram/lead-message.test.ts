@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { buildLeadKeyboard, buildRetryEmailKeyboard, leadKeyboardFor } from "./lead-keyboard";
-import { displayName, formatEmailNote, formatHandledNote } from "./lead-message";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildLeadKeyboard, buildQuestionKeyboard, buildRetryEmailKeyboard, leadKeyboardFor } from "./lead-keyboard";
+import { displayName, formatEmailNote, formatHandledNote, formatStageNote } from "./lead-message";
 import { parseCallbackData } from "./callback-data";
 
 describe("displayName", () => {
@@ -55,8 +55,49 @@ describe("leadKeyboardFor", () => {
     expect(leadKeyboardFor({ id, kind: "delivery" })).toEqual(buildLeadKeyboard(id));
   });
 
-  it("gives no buttons to questions", () => {
-    expect(leadKeyboardFor({ id, kind: "question" })).toBeUndefined();
+  it("gives a question the stages of a new lead", () => {
+    expect(leadKeyboardFor({ id, kind: "question" })).toEqual(buildQuestionKeyboard(id, "new", false));
+  });
+});
+
+describe("buildQuestionKeyboard", () => {
+  const id = "3f2b8c1e-9a47-4d6b-8e5f-1a2b3c4d5e6f";
+  const rows = (status: string, hasClient = false) =>
+    buildQuestionKeyboard(id, status, hasClient).inline_keyboard.map((row) =>
+      row.map((b) => ("url" in b ? b.url : parseCallbackData(b.callback_data)?.action)),
+    );
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["new", [["deciding", "declined"]]],
+    ["deciding", [["declined"]]],
+    ["declined", [["deciding"]]],
+    ["spam", []],
+  ])("%s without the Mini App address", (status, expected) => {
+    vi.stubEnv("TELEGRAM_BOT_USERNAME", "skoro_bot");
+    vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "");
+    expect(rows(status)).toEqual(expected);
+  });
+
+  it("links to the Mini App with the lead, until there is a client", () => {
+    vi.stubEnv("TELEGRAM_BOT_USERNAME", "@skoro_bot");
+    vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "clients");
+    expect(rows("deciding")).toEqual([["declined"], [`https://t.me/skoro_bot/clients?startapp=lead_${id}`]]);
+    expect(rows("signed", true)).toEqual([]);
+  });
+});
+
+describe("formatStageNote", () => {
+  it("shows the stage, who and when in Prague time", () => {
+    expect(formatStageNote("declined", "<Анна>", "2026-01-15T12:00:00Z")).toBe(
+      "❌ Отказался · <b>&lt;Анна&gt;</b> · 15.01.2026, 13:00",
+    );
+    expect(formatStageNote("signed", null, null)).toBe("✍️ Подписан");
+  });
+
+  it("is absent for a new lead and an unknown status", () => {
+    expect(formatStageNote("new", "Анна", null)).toBeNull();
+    expect(formatStageNote("in_progress", "Анна", null)).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@ import { evaluateDeliveryTime } from "./delivery-time.ts";
 import { LEAD_NOTIFICATION_COLUMNS, notifyNewLead } from "./notify";
 import { composePhone } from "./phone-format";
 import { checkPhoto, type PhotoUpload } from "./photo";
+import { saveLeadCard } from "./question-leads.ts";
 import {
   getFieldErrors,
   type FieldErrorCode,
@@ -169,7 +170,10 @@ export async function submitLead(
       .single();
     if (error) throw error;
 
-    after(() => notifyNewLead(data, photo));
+    after(async () => {
+      const card = await notifyNewLead(data, photo);
+      if (card) await saveLeadCard(supabase, data.id, card);
+    });
     return { status: "success" };
   } catch (error) {
     console.error("[leads] submit failed:", error);

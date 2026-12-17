@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { formatLeadMessage, type LeadNotification } from "./notify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { formatLeadMessage, notifyNewLead, type LeadNotification } from "./notify";
 
 const lead: LeadNotification = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -172,5 +172,39 @@ describe("formatLeadMessage: recipient name", () => {
       "Получатель: Petr &lt;b&gt;",
     );
     expect(formatLeadMessage(delivery)).toContain("Получатель: —");
+  });
+});
+
+describe("notifyNewLead", () => {
+  const sent = () => Response.json({ ok: true, result: { message_id: 5, chat: { id: -100 } } });
+  const photo = { bytes: new Uint8Array([1]), type: "image/png" as const };
+
+  beforeEach(() => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "1:test");
+    vi.stubEnv("TELEGRAM_CHAT_ID", "-100");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("returns where the card is", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => sent()));
+    expect(await notifyNewLead({ ...lead, kind: "question" })).toEqual({ chatId: -100, messageId: 5 });
+  });
+
+  it("keeps the card position when the photo fails", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(sent()).mockResolvedValueOnce(new Response("bad", { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await notifyNewLead(lead, photo)).toEqual({ chatId: -100, messageId: 5 });
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/sendPhoto");
+    expect(fetchMock.mock.calls[1][1].body.get("reply_parameters")).toBe('{"message_id":5}');
+  });
+
+  it("returns null and does not throw when Telegram refuses", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 403 })));
+    expect(await notifyNewLead(lead)).toBeNull();
   });
 });

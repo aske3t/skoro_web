@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLeadCallback, parseCallbackData } from "./callback-data";
+import { buildLeadCallback, CALLBACK_ACTIONS, parseCallbackData } from "./callback-data";
 
 const ID = "3f2b8c1e-9a47-4d6b-8e5f-1a2b3c4d5e6f";
 
@@ -12,10 +12,11 @@ describe("callback data", () => {
     });
     expect(parseCallbackData(buildLeadCallback("spam", ID))?.action).toBe("spam");
     expect(parseCallbackData(buildLeadCallback("email", ID))?.action).toBe("email");
+    expect(parseCallbackData(buildLeadCallback("declined", ID))?.action).toBe("declined");
   });
 
   it("fits the 64-byte Telegram limit", () => {
-    for (const action of ["take", "spam", "email"] as const) {
+    for (const action of CALLBACK_ACTIONS) {
       expect(Buffer.byteLength(buildLeadCallback(action, ID))).toBeLessThanOrEqual(64);
     }
   });
@@ -30,6 +31,7 @@ describe("callback data", () => {
     "lead:take",
     "lead:take:not-a-uuid",
     `lead:delete:${ID}`,
+    `lead:signed:${ID}`, // «Подписан» ставит только создание клиента
     `order:take:${ID}`,
     `lead:take:${ID}:extra`,
   ])("rejects %j", (data) => {
