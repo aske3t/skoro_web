@@ -99,6 +99,7 @@ export type Database = {
           latitude: number | null
           longitude: number | null
           name: string
+          note: string | null
           updated_at: string
           updated_by_tg_id: number | null
         }
@@ -114,6 +115,7 @@ export type Database = {
           latitude?: number | null
           longitude?: number | null
           name: string
+          note?: string | null
           updated_at?: string
           updated_by_tg_id?: number | null
         }
@@ -128,6 +130,7 @@ export type Database = {
           latitude?: number | null
           longitude?: number | null
           name?: string
+          note?: string | null
           updated_at?: string
           updated_by_tg_id?: number | null
         }
