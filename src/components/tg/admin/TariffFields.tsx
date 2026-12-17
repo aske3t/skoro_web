@@ -1,0 +1,157 @@
+import type { ClientFieldErrors } from "@/lib/clients/constants";
+import type { SlotView } from "@/lib/clients/view";
+import { FieldError, inputClass, Segmented, TextField } from "./fields";
+import type { LocationForm, NewClientState } from "./new-client-state";
+import { cardClass, Hint, textButton } from "./ui";
+
+type Option = NewClientState["option"];
+
+/** Тариф и точка забора по умолчанию. Цены — как введены, разбирает их сервер (`parseOption`). */
+export function TariffFields({
+  option,
+  slots,
+  locations,
+  errors,
+  onChange,
+}: {
+  option: Option;
+  slots: SlotView[];
+  locations: LocationForm[];
+  errors: ClientFieldErrors;
+  /** `touched` — путь поля, ошибку которого пора убрать. */
+  onChange: (change: Partial<Option>, touched: string) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <Segmented
+        name="option.tariffKind"
+        label="Цена зависит от времени доставки?"
+        value={option.tariffKind}
+        options={[
+          { value: "slot_table", label: "Да, по слотам" },
+          { value: "flat", label: "Нет, одна цена" },
+        ]}
+        onChange={(tariffKind) => onChange({ tariffKind }, "option")}
+      />
+      {errors["option.tariffKind"] && <FieldError>Тариф заполнен с ошибкой: проверьте цены.</FieldError>}
+
+      {option.tariffKind === "flat" ? (
+        <TextField
+          name="option.price"
+          label="Цена, Kč"
+          kind="price"
+          value={option.price}
+          error={errors["option.price"]}
+          onChange={(price) => onChange({ price }, "option.price")}
+        />
+      ) : (
+        <>
+          <button
+            type="button"
+            className={textButton}
+            onClick={() =>
+              onChange(
+                { prices: Object.fromEntries(slots.map((slot) => [slot.slug, String(slot.basePrice)])) },
+                "option.prices",
+              )
+            }
+          >
+            Подставить базовые цены
+          </button>
+          {slots.map((slot) => {
+            const path = `option.prices.${slot.slug}`;
+            return (
+              <TextField
+                key={slot.slug}
+                name={path}
+                label={`${slot.label}, Kč`}
+                kind="price"
+                hint={`Базовая цена — ${slot.basePrice} Kč`}
+                value={option.prices[slot.slug] ?? ""}
+                error={errors[path]}
+                onChange={(price) => onChange({ prices: { ...option.prices, [slot.slug]: price } }, path)}
+              />
+            );
+          })}
+          {locations.map((location, i) => (
+            <LocationPrices
+              key={location.id}
+              location={location}
+              title={locationTitle(location, i)}
+              slots={slots}
+              prices={option.locationPrices[location.id] ?? {}}
+              errors={errors}
+              onChange={(prices, touched) =>
+                onChange({ locationPrices: { ...option.locationPrices, [location.id]: prices } }, touched)
+              }
+            />
+          ))}
+        </>
+      )}
+
+      {locations.length > 0 && (
+        <div>
+          <label htmlFor="option.pickupLocationId" className="mb-1 block text-sm">
+            Откуда забирать по умолчанию
+          </label>
+          <select
+            id="option.pickupLocationId"
+            name="option.pickupLocationId"
+            value={option.pickupLocationId}
+            onChange={(e) => onChange({ pickupLocationId: e.target.value }, "option.pickupLocationId")}
+            className={inputClass}
+          >
+            <option value="">Клиент выбирает сам</option>
+            {locations.map((location, i) => (
+              <option key={location.id} value={location.id}>
+                {locationTitle(location, i)}
+              </option>
+            ))}
+          </select>
+          {errors["option.pickupLocationId"] && <FieldError>Выберите точку из списка.</FieldError>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const locationTitle = (location: LocationForm, index: number) => location.name.trim() || `Точка ${index + 1}`;
+
+function LocationPrices({
+  location,
+  title,
+  slots,
+  prices,
+  errors,
+  onChange,
+}: {
+  location: LocationForm;
+  title: string;
+  slots: SlotView[];
+  prices: Record<string, string>;
+  errors: ClientFieldErrors;
+  onChange: (prices: Record<string, string>, touched: string) => void;
+}) {
+  return (
+    <details className={`px-4 py-3 ${cardClass}`}>
+      <summary className="cursor-pointer text-[15px]">Свои цены для «{title}»</summary>
+      <div className="mt-3 space-y-4 [&_input]:bg-[var(--tg-theme-bg-color,#ffffff)]">
+        <Hint>Пустая цена — такая же, как выше.</Hint>
+        {slots.map((slot) => {
+          const path = `option.locationPrices.${location.id}.${slot.slug}`;
+          return (
+            <TextField
+              key={slot.slug}
+              name={path}
+              label={`${slot.label}, Kč`}
+              kind="price"
+              value={prices[slot.slug] ?? ""}
+              error={errors[path]}
+              onChange={(price) => onChange({ ...prices, [slot.slug]: price }, path)}
+            />
+          );
+        })}
+      </div>
+    </details>
+  );
+}

@@ -5,6 +5,9 @@ export type TelegramWebApp = {
   ready: () => void;
   expand: () => void;
   close: () => void;
+  /** Вопрос «Закрыть?» при несохранённой форме; в старых клиентах Telegram метода нет. */
+  enableClosingConfirmation?: () => void;
+  disableClosingConfirmation?: () => void;
 };
 
 declare global {

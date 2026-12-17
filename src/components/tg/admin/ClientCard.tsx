@@ -60,6 +60,7 @@ function Card({ client }: { client: ClientCardData }) {
             <li key={location.id} className={`px-4 py-3 ${cardClass}`}>
               <Title name={location.name} mark={!location.active && "Отключена"} />
               <p className="break-words text-[15px]">{location.address}</p>
+              {location.note && <p className="mt-1 whitespace-pre-line break-words text-[15px]">📝 {location.note}</p>}
               {(location.contactName || location.contactPhone) && (
                 <p className={`mt-1 text-sm ${hintClass}`}>
                   {location.contactName}

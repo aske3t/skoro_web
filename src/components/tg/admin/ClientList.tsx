@@ -6,7 +6,8 @@ import { loadClients } from "@/lib/clients/actions";
 import { filterClients, type ClientListItem } from "@/lib/clients/view";
 import { AdminError, useAdminData } from "./AdminShell";
 import { CLIENT_STATUS_LABEL, TYPE_LABEL } from "./labels";
-import { cardClass, focusClass, Hint, hintClass, StatusMark } from "./ui";
+import { AdminNav } from "./AdminNav";
+import { cardClass, focusClass, Hint, hintClass, primaryButton, StatusMark } from "./ui";
 
 const contactsForm = new Intl.PluralRules("ru");
 const CONTACTS: Record<string, string> = { one: "контакт", few: "контакта", many: "контактов", other: "контакта" };
@@ -14,9 +15,13 @@ const contactsLabel = (n: number) => `${n} ${CONTACTS[contactsForm.select(n)]}`;
 
 export function ClientList() {
   const state = useAdminData(loadClients);
-  if (!state) return <Hint>Загружаем клиентов…</Hint>;
-  if (state.status === "error") return <AdminError code={state.code} />;
-  return <Loaded clients={state.clients} />;
+  if (state?.status === "error") return <AdminError code={state.code} />;
+  return (
+    <>
+      <AdminNav current="clients" />
+      {state ? <Loaded clients={state.clients} /> : <Hint>Загружаем клиентов…</Hint>}
+    </>
+  );
 }
 
 function Loaded({ clients }: { clients: ClientListItem[] }) {
@@ -31,7 +36,7 @@ function Loaded({ clients }: { clients: ClientListItem[] }) {
       </header>
       <Link
         href="/tg/admin/clients/new"
-        className={`mb-3 flex w-full items-center justify-center rounded-full bg-[var(--tg-theme-button-color,#2481cc)] px-6 py-3 text-[15px] font-medium text-[var(--tg-theme-button-text-color,#ffffff)] ${focusClass}`}
+        className={`mb-3 ${primaryButton}`}
       >
         Новый клиент
       </Link>
