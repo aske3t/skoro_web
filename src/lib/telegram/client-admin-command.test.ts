@@ -41,11 +41,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("/client", () => {
-  it("gives an admin two Mini App buttons in a private chat", async () => {
+  it("gives an admin the Mini App buttons in a private chat", async () => {
     const { reply_markup } = await send(ADMIN);
     expect(reply_markup).toEqual({
       inline_keyboard: [
-        [{ text: "👥 Клиенты", web_app: { url: "https://app.test/tg/admin/clients" } }],
+        [
+          { text: "👥 Клиенты", web_app: { url: "https://app.test/tg/admin/clients" } },
+          { text: "📋 Заявки", web_app: { url: "https://app.test/tg/admin/leads" } },
+        ],
         [{ text: "➕ Новый клиент", web_app: { url: "https://app.test/tg/admin/clients/new" } }],
       ],
     });

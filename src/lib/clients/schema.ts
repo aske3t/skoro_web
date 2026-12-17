@@ -3,7 +3,7 @@ import { ADDRESS_MAX, EMAIL_MAX, ICO_LENGTH, PHONE_INPUT_MAX } from "../leads/co
 import { isValidIco, normalizeIco } from "../leads/ico.ts";
 import { composePhone } from "../leads/phone-format.ts";
 import { normalizePhone, optionalText } from "../leads/schema.ts";
-import { CLIENT_NAME_MAX, CLIENT_PAYMENT_METHODS, CONTACT_NAME_MAX, LOCATION_NAME_MAX } from "./constants.ts";
+import { CLIENT_NAME_MAX, CLIENT_PAYMENT_METHODS, CONTACT_NAME_MAX, LOCATION_NAME_MAX, LOCATION_NOTE_MAX } from "./constants.ts";
 
 // Данные клиента из админки (ADR-0007 §3). Телефон, email и IČO проверяются как в форме заявки.
 // Сообщения ошибок zod — коды ClientFieldErrorCode, тексты живут в компоненте.
@@ -59,24 +59,14 @@ export const contactSchema = z.object({
   email: optionalEmail,
 });
 
-// Координаты приходят от подсказки адреса, а не от человека: непригодные просто отбрасываются.
-const coordinate = (limit: number) => z.number().min(-limit).max(limit).nullable().catch(null);
-
-const locationFields = z.object({
+/** Адрес — обычный текст, без подсказок Google и координат (решение владельца, P-54). */
+export const locationSchema = z.object({
   name: requiredText(LOCATION_NAME_MAX),
   address: requiredText(ADDRESS_MAX),
-  latitude: coordinate(90),
-  longitude: coordinate(180),
   contactName: optionalText(CONTACT_NAME_MAX),
   contactPhone: optionalPhone,
+  note: optionalText(LOCATION_NOTE_MAX),
 });
-
-function pairCoordinates<T extends { latitude: number | null; longitude: number | null }>(location: T): T {
-  const complete = location.latitude !== null && location.longitude !== null;
-  return complete ? location : { ...location, latitude: null, longitude: null };
-}
-
-export const locationSchema = locationFields.transform(pairCoordinates);
 
 /** Новый клиент без опции: её проверке нужны слоты из БД (option.ts). `id` выдаёт форма. */
 export const newClientSchema = z.object({
@@ -84,7 +74,7 @@ export const newClientSchema = z.object({
   leadId: z.uuid({ error: "invalid" }).nullish().transform((id) => id ?? null),
   client: clientSchema,
   contacts: z.array(contactSchema, { error: "required" }).min(1, "required"),
-  locations: z.array(locationFields.extend({ id: z.uuid({ error: "invalid" }) }).transform(pairCoordinates)),
+  locations: z.array(locationSchema.extend({ id: z.uuid({ error: "invalid" }) })),
 });
 
 export type ClientData = z.output<typeof clientSchema>;

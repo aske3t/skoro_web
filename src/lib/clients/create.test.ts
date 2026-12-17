@@ -14,7 +14,7 @@ const form = (over = {}) => ({
     { name: "Анна", phone: "777 000 111", email: "anna@example.test" },
     { name: "Борис", phone: "777 000 222", email: "" },
   ],
-  locations: [{ id: POINT, name: "Склад", address: "Brno 1", latitude: 49.19, longitude: 16.6, contactName: "", contactPhone: "" }],
+  locations: [{ id: POINT, name: "Склад", address: "Brno 1", contactName: "", contactPhone: "", note: " Вход со двора " }],
   option: {
     tariffKind: "slot_table",
     prices: { express: "220", slot_day: "140" },
@@ -27,7 +27,7 @@ const form = (over = {}) => ({
 const payloadOf = (raw: unknown) => {
   const parsed = parseNewClient(raw, SLOTS);
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.fieldErrors));
-  return buildCreatePayload(parsed.data, 42);
+  return buildCreatePayload(parsed.data, { telegramId: 42, name: "Админ" });
 };
 
 describe("buildCreatePayload", () => {
@@ -47,7 +47,7 @@ describe("buildCreatePayload", () => {
         { name: "Борис", phone: "+420777000222", email: null },
       ],
       locations: [
-        { id: POINT, name: "Склад", address: "Brno 1", latitude: 49.19, longitude: 16.6, contact_name: null, contact_phone: null },
+        { id: POINT, name: "Склад", address: "Brno 1", contact_name: null, contact_phone: null, note: "Вход со двора" },
       ],
       option: {
         slug: "city_delivery",
@@ -57,6 +57,7 @@ describe("buildCreatePayload", () => {
       },
       lead_id: LEAD,
       created_by_tg_id: 42,
+      created_by_name: "Админ",
     });
   });
 

@@ -14,7 +14,7 @@ export function adminChatId(): string {
   return chatId;
 }
 
-async function sendToAdmins(text: string): Promise<void> {
+export async function sendToAdmins(text: string): Promise<void> {
   await botApi("service").sendMessage(adminChatId(), text, {
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },

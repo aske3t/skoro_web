@@ -25,6 +25,7 @@ export type LocationView = {
   address: string;
   contactName: string | null;
   contactPhone: string | null;
+  note: string | null;
   active: boolean;
 };
 
@@ -60,6 +61,34 @@ export type ClientCardData = {
   contacts: ContactView[];
   locations: LocationView[];
   options: OptionView[];
+};
+
+/** Слот каталога: поле цены в тарифе. */
+export type SlotView = { slug: string; label: string; basePrice: number };
+
+/** Заявка, из которой создают клиента: что подставить в форму и показать подсказкой. */
+export type LeadDraft = {
+  id: string;
+  number: number | null;
+  name: string;
+  email: string;
+  phone: string | null;
+  message: string | null;
+};
+
+/** Вопрос с сайта в списке заявок. */
+export type LeadView = {
+  id: string;
+  number: number | null;
+  createdAt: string;
+  status: string;
+  name: string | null;
+  phone: string | null;
+  email: string;
+  message: string | null;
+  client: { id: string; name: string } | null;
+  handledBy: string | null;
+  handledAt: string | null;
 };
 
 /** Регистр и диакритика не важны: «pekarna» находит «Pekárna». */

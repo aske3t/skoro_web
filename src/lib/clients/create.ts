@@ -33,8 +33,11 @@ export function parseNewClient(raw: unknown, slotSlugs: readonly string[]): Pars
   };
 }
 
-/** Аргумент `public.admin_create_client`: ключи — как колонки таблиц (см. миграцию client_admin). */
-export function buildCreatePayload({ id, leadId, client, contacts, locations, option }: NewClient, adminTgId: number) {
+/** Аргумент `public.admin_create_client`: ключи — как колонки таблиц (см. миграцию lead_stages_location_note). */
+export function buildCreatePayload(
+  { id, leadId, client, contacts, locations, option }: NewClient,
+  admin: { telegramId: number; name: string },
+) {
   return {
     client: {
       id,
@@ -50,10 +53,9 @@ export function buildCreatePayload({ id, leadId, client, contacts, locations, op
       id: location.id,
       name: location.name,
       address: location.address,
-      latitude: location.latitude,
-      longitude: location.longitude,
       contact_name: location.contactName,
       contact_phone: location.contactPhone,
+      note: location.note,
     })),
     option: {
       slug: DEFAULT_OPTION_SLUG,
@@ -62,7 +64,8 @@ export function buildCreatePayload({ id, leadId, client, contacts, locations, op
       form_defaults: option.formDefaults,
     },
     lead_id: leadId,
-    created_by_tg_id: adminTgId,
+    created_by_tg_id: admin.telegramId,
+    created_by_name: admin.name,
   };
 }
 

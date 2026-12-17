@@ -4,9 +4,16 @@ import { signInitData } from "@/test-utils/telegram-init-data";
 
 vi.mock("server-only", () => ({}));
 vi.mock("../supabase/admin.ts", () => ({ createAdminClient: vi.fn() }));
+vi.mock("./announce.ts", () => ({ announceNewClient: vi.fn(), refreshLead: vi.fn() }));
+vi.mock("../leads/ares.ts", () => ({ lookupIco: vi.fn() }));
+// Вне запроса Next `after` недоступен: в тесте работа «после ответа» выполняется сразу.
+vi.mock("next/server", () => ({ after: (work: () => unknown) => work() }));
 
+import { lookupIco } from "../leads/ares";
+import type { ManualStage } from "../leads/stages";
 import { createAdminClient } from "../supabase/admin";
 import * as actions from "./actions";
+import { announceNewClient, refreshLead } from "./announce";
 
 const SERVICE_TOKEN = "654321:service-test-token";
 const CLIENT_TOKEN = "123456:client-test-token";
@@ -39,6 +46,9 @@ function useDb(results: QueryResult[]) {
 
 beforeEach(() => {
   vi.mocked(createAdminClient).mockReset();
+  vi.mocked(announceNewClient).mockReset();
+  vi.mocked(refreshLead).mockReset();
+  vi.mocked(lookupIco).mockReset();
   vi.stubEnv("TELEGRAM_BOT_TOKEN", SERVICE_TOKEN);
   vi.stubEnv("TELEGRAM_CLIENT_BOT_TOKEN", CLIENT_TOKEN);
   vi.stubEnv("TELEGRAM_ADMIN_IDS", "100");
@@ -71,6 +81,9 @@ describe("access to every admin action", () => {
     async ({ action, raw, code }) => {
       expect(await action(raw(), CLIENT_ID)).toEqual({ status: "error", code });
       expect(createAdminClient).not.toHaveBeenCalled();
+      // Посторонний не может и заставить сервер ходить в ARES или писать в чаты.
+      expect(lookupIco).not.toHaveBeenCalled();
+      expect(announceNewClient).not.toHaveBeenCalled();
     },
   );
 });
@@ -134,5 +147,164 @@ describe("loadClient", () => {
     expect(await actions.loadClient(initData(), CLIENT_ID)).toEqual({ status: "error", code: "not_found" });
     useDb([ok(null), fail("42501")]);
     expect(await actions.loadClient(initData(), CLIENT_ID)).toEqual({ status: "error", code: "server_error" });
+  });
+});
+
+const SLOTS = ok([
+  { slug: "day", label: "День", base_price: 150 },
+  { slug: "evening", label: "Вечер", base_price: 200 },
+]);
+const newClient = (over: Record<string, unknown> = {}) => ({
+  id: CLIENT_ID,
+  leadId: LEAD_ID,
+  client: { type: "person", name: "Клиент А", ico: "", email: "", phone: "", defaultPaymentMethod: "cash" },
+  contacts: [{ name: "Анна", phone: "777 000 111", email: "" }],
+  locations: [],
+  option: { tariffKind: "slot_table", prices: { day: "120", evening: "180,50" } },
+  ...over,
+});
+const LEAD_ROW = {
+  id: LEAD_ID,
+  number: 7,
+  kind: "question",
+  client_id: null,
+  first_name: "Пётр",
+  last_name: "П",
+  email: "p@example.com",
+  phone: "+420777000111",
+  message: "Хотим работать",
+};
+
+describe("loadNewClientForm", () => {
+  it("gives the slots, and the lead to prefill from", async () => {
+    useDb([SLOTS]);
+    expect(await actions.loadNewClientForm(initData(), "")).toMatchObject({ to: "form", lead: null, slots: [{ slug: "day", basePrice: 150 }, {}] });
+
+    useDb([ok(LEAD_ROW), SLOTS]);
+    expect(await actions.loadNewClientForm(initData(), LEAD_ID)).toMatchObject({
+      to: "form",
+      lead: { id: LEAD_ID, number: 7, name: "Пётр П", email: "p@example.com", phone: "+420777000111", message: "Хотим работать" },
+    });
+  });
+
+  it("leads to the client already created from the lead", async () => {
+    useDb([ok({ ...LEAD_ROW, client_id: CLIENT_ID })]);
+    expect(await actions.loadNewClientForm(initData(), LEAD_ID)).toEqual({ status: "ok", to: "client", clientId: CLIENT_ID });
+  });
+
+  it.each([
+    ["a broken id", "lead_1", [], "not_found"],
+    ["a delivery lead", LEAD_ID, [ok({ ...LEAD_ROW, kind: "delivery" })], "lead_not_question"],
+  ])("refuses %s", async (_, id, results, code) => {
+    useDb(results);
+    expect(await actions.loadNewClientForm(initData(), id)).toEqual({ status: "error", code });
+  });
+});
+
+describe("findCompany", () => {
+  it("asks ARES only about a valid IČO", async () => {
+    useDb([]);
+    vi.mocked(lookupIco).mockResolvedValue({ status: "found", name: "ČEZ, a. s.", address: null });
+    expect(await actions.findCompany(initData(), "452 74 649")).toEqual({ status: "ok", result: { status: "found", name: "ČEZ, a. s." } });
+    expect(await actions.findCompany(initData(), "123")).toEqual({ status: "ok", result: { status: "invalid" } });
+    expect(lookupIco).toHaveBeenCalledOnce();
+  });
+});
+
+describe("checkNewClient", () => {
+  it("returns the data as it will be saved", async () => {
+    useDb([SLOTS]);
+    expect(await actions.checkNewClient(initData(), newClient())).toMatchObject({
+      status: "ok",
+      client: { contacts: [{ phone: "+420777000111" }], option: { tariffParams: { default: { day: 120, evening: 180.5 } } } },
+    });
+  });
+
+  it("returns field errors", async () => {
+    useDb([SLOTS]);
+    expect(await actions.checkNewClient(initData(), newClient({ option: { tariffKind: "slot_table", prices: { day: "120" } } }))).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { "option.prices.evening": "required" },
+    });
+  });
+});
+
+describe("createClient", () => {
+  it("creates the client on behalf of the admin and announces it", async () => {
+    const queries = useDb([SLOTS, ok(null), ok(CLIENT_ID)]);
+    // Подставить другого админа через форму нельзя: он берётся из подписанного initData.
+    const raw = newClient({ created_by_tg_id: 1, created_by_name: "Чужой" });
+    expect(await actions.createClient(initData(), raw)).toEqual({ status: "ok", clientId: CLIENT_ID });
+
+    const [, fn, args] = queries[2][0] as [string, string, { p: Record<string, unknown> }];
+    expect(fn).toBe("admin_create_client");
+    expect(args.p).toMatchObject({ lead_id: LEAD_ID, created_by_tg_id: 100, created_by_name: "Анна" });
+    expect(vi.mocked(announceNewClient).mock.calls.map(([, report]) => report)).toEqual([
+      { name: "Клиент А", contacts: 1, locations: 0, adminName: "Анна", leadId: LEAD_ID },
+    ]);
+  });
+
+  it("answers a repeated submit with the same client and stays silent in the chat", async () => {
+    const queries = useDb([SLOTS, ok({ id: CLIENT_ID })]);
+    expect(await actions.createClient(initData(), newClient())).toEqual({ status: "ok", clientId: CLIENT_ID });
+    expect(queries).toHaveLength(2);
+    expect(announceNewClient).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when a field is wrong", async () => {
+    const queries = useDb([SLOTS]);
+    expect(await actions.createClient(initData(), newClient({ contacts: [] }))).toMatchObject({ code: "validation" });
+    expect(queries).toHaveLength(1);
+  });
+
+  it("points to the client another admin has already created from the lead", async () => {
+    const other = "11111111-1111-4111-8111-222222222222";
+    useDb([SLOTS, ok(null), { data: null, error: { code: "P0001", message: "lead_already_linked" } }, ok({ ...LEAD_ROW, client_id: other })]);
+    expect(await actions.createClient(initData(), newClient())).toEqual({ status: "error", code: "lead_already_linked", clientId: other });
+    expect(announceNewClient).not.toHaveBeenCalled();
+  });
+
+  it("keeps the client's data out of the log when the database refuses", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    useDb([SLOTS, ok(null), { data: null, error: { code: "23514", message: "Failing row contains (Клиент А, +420777000111)" } }]);
+    expect(await actions.createClient(initData(), newClient())).toEqual({ status: "error", code: "server_error" });
+    expect(log.mock.calls.flat().join(" ")).toBe("[clients] create client failed: db error 23514");
+  });
+});
+
+describe("leads", () => {
+  const row = {
+    ...LEAD_ROW,
+    created_at: "2026-12-17T09:00:00Z",
+    status: "deciding",
+    handled_by_name: "Анна",
+    handled_at: "2026-12-17T10:00:00Z",
+    tg_chat_id: -100777,
+    tg_message_id: 5,
+    utm: { utm_source: "google" },
+    clients: null,
+  };
+
+  it("lists leads without the card position and UTM", async () => {
+    useDb([ok([row])]);
+    const state = await actions.loadLeads(initData());
+    expect(state).toMatchObject({ status: "ok", leads: [{ id: LEAD_ID, status: "deciding", name: "Пётр П", client: null }] });
+    expect(JSON.stringify(state)).not.toMatch(/100777|utm|google/);
+  });
+
+  it("changes the stage and rebuilds the card in the group", async () => {
+    useDb([ok(row)]);
+    expect(await actions.setLeadStage(initData(), LEAD_ID, "deciding")).toMatchObject({ status: "ok", changed: true });
+    expect(vi.mocked(refreshLead).mock.calls.map(([, id]) => id)).toEqual([LEAD_ID]);
+  });
+
+  it("does not accept signed, an unknown stage or a broken id", async () => {
+    const queries = useDb([]);
+    for (const stage of ["signed", "new", "", null]) {
+      expect(await actions.setLeadStage(initData(), LEAD_ID, stage as ManualStage)).toEqual({ status: "error", code: "validation" });
+    }
+    expect(await actions.setLeadStage(initData(), "1", "deciding")).toEqual({ status: "error", code: "not_found" });
+    expect(queries).toEqual([]);
   });
 });

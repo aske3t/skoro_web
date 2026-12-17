@@ -1,10 +1,11 @@
 // Без zod: модуль импортируют страницы админки, схемы живут в schema.ts и option.ts.
 import { COMPANY_NAME_MAX, NAME_MAX } from "../leads/constants.ts";
 
-// Лимиты совпадают с check-ограничениями в миграции client_options.
+// Лимиты совпадают с check-ограничениями в миграциях client_options и lead_stages_location_note.
 export const CLIENT_NAME_MAX = COMPANY_NAME_MAX;
 export const CONTACT_NAME_MAX = NAME_MAX;
 export const LOCATION_NAME_MAX = 200;
+export const LOCATION_NOTE_MAX = 1000;
 
 export const CLIENT_PAYMENT_METHODS = ["invoice", "cash"] as const;
 export const TARIFF_KINDS = ["slot_table", "flat"] as const;

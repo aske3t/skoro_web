@@ -71,27 +71,23 @@ describe("contactSchema", () => {
 });
 
 describe("locationSchema", () => {
-  const location = (over = {}) => ({ name: "Склад", address: "Brno 1", latitude: 49.19, longitude: 16.6, ...over });
+  const location = (over = {}) => ({ name: "Склад", address: "Brno 1", ...over });
 
-  it("keeps the coordinates of a suggested address", () => {
-    expect(locationSchema.parse(location())).toEqual({
+  it("takes the address as plain text and keeps optional fields null", () => {
+    expect(locationSchema.parse(location({ address: "  Masarykova 1, Brno ", contactName: "", note: "" }))).toEqual({
       name: "Склад",
-      address: "Brno 1",
-      latitude: 49.19,
-      longitude: 16.6,
+      address: "Masarykova 1, Brno",
       contactName: null,
       contactPhone: null,
+      note: null,
     });
   });
 
-  it.each([
-    ["no coordinates", { latitude: undefined, longitude: undefined }],
-    ["half of the pair", { longitude: null }],
-    ["out of range", { latitude: 491.9 }],
-    ["not numbers", { latitude: "49.19", longitude: "16.6" }],
-    ["NaN", { latitude: Number.NaN }],
-  ])("saves the address without coordinates: %s", (_, over) => {
-    expect(locationSchema.parse(location(over))).toMatchObject({ address: "Brno 1", latitude: null, longitude: null });
+  it("keeps the note with its line breaks and limits it", () => {
+    expect(locationSchema.parse(location({ note: " Вход со двора\nЗвонить заранее " }))).toMatchObject({
+      note: "Вход со двора\nЗвонить заранее",
+    });
+    expect(errorsOf(locationSchema, location({ note: "я".repeat(1001) }))).toEqual({ note: "too_long" });
   });
 
   it("checks the fields a person fills in", () => {

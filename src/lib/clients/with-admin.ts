@@ -13,6 +13,8 @@ export type AdminError = { status: "error"; code: ClientAdminErrorCode };
 export function safeErrorText(error: unknown): string {
   if (!error || typeof error !== "object") return "unknown error";
   const { code, message } = error as { code?: unknown; message?: unknown };
+  // P0001 — `raise exception` наших функций: текст постоянный («option_unavailable»), данных в нём нет.
+  if (code === "P0001") return `db error P0001 ${String(message)}`;
   if (typeof code === "string" && code) return `db error ${code}`;
   return typeof message === "string" ? message : "unknown error";
 }
@@ -21,11 +23,11 @@ export function safeErrorText(error: unknown): string {
  * Обёртка каждого Server Action админки. Клиент базы с полными правами создаётся только после
  * проверки админа и попадает к обработчику аргументом: до проверки обратиться к данным нечем.
  */
-export async function withAdmin<T extends { status: "ok" }>(
+export async function withAdmin<T extends { status: "ok" }, E extends AdminError = AdminError>(
   initData: unknown,
   what: string,
-  handler: (db: AdminClient, admin: Admin) => Promise<T | AdminError>,
-): Promise<T | AdminError> {
+  handler: (db: AdminClient, admin: Admin) => Promise<T | E>,
+): Promise<T | E | AdminError> {
   const check = requireAdmin(initData);
   if (!check.ok) return { status: "error", code: check.code };
   try {

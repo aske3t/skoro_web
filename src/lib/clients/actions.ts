@@ -1,8 +1,16 @@
 "use server";
 
-import { checkLeadStart, listClients, loadClientCard } from "./queries.ts";
+import { after } from "next/server";
+import type { AdminClient } from "../supabase/admin.ts";
+import { checkIco, type IcoCheckResult } from "../leads/ico-check.ts";
+import { listQuestionLeads, setQuestionStage } from "../leads/question-leads.ts";
+import { isManualStage, type ManualStage } from "../leads/stages.ts";
+import { announceNewClient, refreshLead } from "./announce.ts";
+import type { ClientFieldErrors } from "./constants.ts";
+import { buildCreatePayload, createErrorCode, parseNewClient, type NewClient } from "./create.ts";
+import { listClients, loadClientCard, loadLeadStart, loadSlots, toLeadView } from "./queries.ts";
 import { isUuid, parseLeadStart } from "./start-param.ts";
-import type { ClientCardData, ClientListItem } from "./view.ts";
+import type { ClientCardData, ClientListItem, LeadDraft, LeadView, SlotView } from "./view.ts";
 import { withAdmin, type AdminError } from "./with-admin.ts";
 
 // Server Actions админки клиентов (ADR-0007 §2). Каждый доступен любому запросу из интернета,
@@ -20,7 +28,7 @@ export async function openAdmin(initData: string): Promise<OpenAdminState> {
     const leadId = parseLeadStart(admin.startParam);
     if (!leadId) return { status: "ok", to: "clients" };
 
-    const lead = await checkLeadStart(db, leadId);
+    const lead = await loadLeadStart(db, leadId);
     if (!lead.ok) return { status: "error", code: lead.code };
     return lead.clientId
       ? { status: "ok", to: "client", clientId: lead.clientId }
@@ -40,5 +48,111 @@ export async function loadClient(initData: string, clientId: string): Promise<Cl
   return withAdmin<Exclude<ClientCardState, AdminError>>(initData, "load client", async (db) => {
     const client = isUuid(clientId) ? await loadClientCard(db, clientId) : null;
     return client ? { status: "ok", client } : { status: "error", code: "not_found" };
+  });
+}
+
+export type NewClientFormState =
+  | { status: "ok"; to: "form"; slots: SlotView[]; lead: LeadDraft | null }
+  | { status: "ok"; to: "client"; clientId: string }
+  | AdminError;
+
+/** Что нужно форме нового клиента. `leadId` пуст, если клиента заводят с нуля. */
+export async function loadNewClientForm(initData: string, leadId: string): Promise<NewClientFormState> {
+  return withAdmin<Exclude<NewClientFormState, AdminError>>(initData, "load new client form", async (db) => {
+    if (!leadId) return { status: "ok", to: "form", slots: await loadSlots(db), lead: null };
+    if (!isUuid(leadId)) return { status: "error", code: "not_found" };
+
+    const lead = await loadLeadStart(db, leadId);
+    if (!lead.ok) return { status: "error", code: lead.code };
+    if (lead.clientId !== null) return { status: "ok", to: "client", clientId: lead.clientId };
+    return { status: "ok", to: "form", slots: await loadSlots(db), lead: lead.lead };
+  });
+}
+
+export type FindCompanyState = { status: "ok"; result: IcoCheckResult } | AdminError;
+
+/** «Заполнить по IČO»: та же проверка в ARES, что у формы заявки. Её сбой не мешает ввести название руками. */
+export async function findCompany(initData: string, ico: string): Promise<FindCompanyState> {
+  return withAdmin(initData, "find company", async () => ({ status: "ok", result: await checkIco(ico) }));
+}
+
+/** `clientId` — вместе с `lead_already_linked`: клиент, которого из этой заявки уже создали. */
+export type NewClientError = AdminError & { fieldErrors?: ClientFieldErrors; clientId?: string };
+
+async function parseForm(db: AdminClient, raw: unknown) {
+  const slots = await loadSlots(db);
+  return parseNewClient(raw, slots.map((slot) => slot.slug));
+}
+
+export type CheckNewClientState = { status: "ok"; client: NewClient } | NewClientError;
+
+/** Проверка перед сводкой: ошибки полей или данные в том виде, в каком они сохранятся. */
+export async function checkNewClient(initData: string, raw: unknown): Promise<CheckNewClientState> {
+  return withAdmin<{ status: "ok"; client: NewClient }, NewClientError>(initData, "check new client", async (db) => {
+    const parsed = await parseForm(db, raw);
+    return parsed.ok
+      ? { status: "ok", client: parsed.data }
+      : { status: "error", code: "validation", fieldErrors: parsed.fieldErrors };
+  });
+}
+
+export type CreateClientState = { status: "ok"; clientId: string } | NewClientError;
+
+export async function createClient(initData: string, raw: unknown): Promise<CreateClientState> {
+  return withAdmin<{ status: "ok"; clientId: string }, NewClientError>(initData, "create client", async (db, admin) => {
+    const parsed = await parseForm(db, raw);
+    if (!parsed.ok) return { status: "error", code: "validation", fieldErrors: parsed.fieldErrors };
+    const { data } = parsed;
+
+    // Повтор той же формы (двойное нажатие, потерянный ответ): клиент уже есть, второго сообщения
+    // в чат не нужно. Одновременный повтор отсекает сама функция БД — по тому же `id`.
+    const existing = await db.from("clients").select("id").eq("id", data.id).maybeSingle();
+    if (existing.error) throw existing.error;
+    if (existing.data) return { status: "ok", clientId: data.id };
+
+    const created = await db.rpc("admin_create_client", { p: buildCreatePayload(data, admin) });
+    if (created.error) {
+      const code = createErrorCode(created.error);
+      if (code === "server_error") throw created.error;
+      if (code !== "lead_already_linked" || !data.leadId) return { status: "error", code };
+      const lead = await loadLeadStart(db, data.leadId);
+      return { status: "error", code, clientId: (lead.ok && lead.clientId) || undefined };
+    }
+
+    after(() =>
+      announceNewClient(db, {
+        name: data.client.name,
+        contacts: data.contacts.length,
+        locations: data.locations.length,
+        adminName: admin.name,
+        leadId: data.leadId,
+      }),
+    );
+    return { status: "ok", clientId: data.id };
+  });
+}
+
+export type LeadListState = { status: "ok"; leads: LeadView[] } | AdminError;
+
+/** Вопросы с сайта со статусами (P-55). */
+export async function loadLeads(initData: string): Promise<LeadListState> {
+  return withAdmin(initData, "load leads", async (db) => ({
+    status: "ok",
+    leads: (await listQuestionLeads(db)).map(toLeadView),
+  }));
+}
+
+/** `changed: false` — статус уже сменил другой админ; в `lead` то, что сейчас в БД. */
+export type SetLeadStageState = { status: "ok"; lead: LeadView; changed: boolean } | AdminError;
+
+export async function setLeadStage(initData: string, leadId: string, stage: ManualStage): Promise<SetLeadStageState> {
+  return withAdmin<Exclude<SetLeadStageState, AdminError>>(initData, "set lead stage", async (db, admin) => {
+    if (!isUuid(leadId)) return { status: "error", code: "not_found" };
+    if (!isManualStage(stage)) return { status: "error", code: "validation" };
+
+    const result = await setQuestionStage(db, leadId, stage, { id: admin.telegramId, name: admin.name });
+    if (result.code === "not_found") return { status: "error", code: "not_found" };
+    after(() => refreshLead(db, leadId));
+    return { status: "ok", lead: toLeadView(result.lead), changed: result.code === "ok" };
   });
 }

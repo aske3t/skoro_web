@@ -1,6 +1,7 @@
 import type { AdminClient } from "../supabase/admin.ts";
+import type { QuestionLead } from "../leads/question-leads.ts";
 import { describeTariff } from "./tariff-view.ts";
-import type { ClientCardData, ClientListItem } from "./view.ts";
+import type { ClientCardData, ClientListItem, LeadDraft, LeadView, SlotView } from "./view.ts";
 
 // Чтение для админки. Вызывается только из withAdmin. Колонки перечислены явно: хэши приглашений
 // и Telegram id в ответы страницам не попадают.
@@ -29,7 +30,7 @@ export async function loadClientCard(db: AdminClient, clientId: string): Promise
       .select(
         "id, name, type, ico, email, phone, default_payment_method, status, " +
           "client_contacts(id, name, phone, email, status, telegram_user_id), " +
-          "client_locations(id, name, address, contact_name, contact_phone, active), " +
+          "client_locations(id, name, address, contact_name, contact_phone, note, active), " +
           "client_options(id, custom_name, active, tariff_kind, tariff_params, form_defaults, service_options(name))",
       )
       .eq("id", clientId)
@@ -64,6 +65,7 @@ export async function loadClientCard(db: AdminClient, clientId: string): Promise
       address: location.address,
       contactName: location.contact_name,
       contactPhone: location.contact_phone,
+      note: location.note,
       active: location.active,
     })),
     options: row.client_options.map((option) => ({
@@ -99,6 +101,7 @@ type ClientRow = {
     address: string;
     contact_name: string | null;
     contact_phone: string | null;
+    note: string | null;
     active: boolean;
   }[];
   client_options: {
@@ -112,15 +115,49 @@ type ClientRow = {
   }[];
 };
 
+/** Слоты из БД: поля цен формы и проверка тарифа. Без них тариф не заполнить. */
+export async function loadSlots(db: AdminClient): Promise<SlotView[]> {
+  const { data, error } = await db.from("delivery_slots").select("slug, label, base_price").order("display_order");
+  if (error) throw error;
+  return data.map((slot) => ({ slug: slot.slug, label: slot.label, basePrice: slot.base_price }));
+}
+
+const fullName = (lead: { first_name: string | null; last_name: string | null }) =>
+  [lead.first_name, lead.last_name].filter(Boolean).join(" ");
+
 export type LeadStart =
-  | { ok: true; clientId: string | null }
+  | { ok: true; clientId: string }
+  | { ok: true; clientId: null; lead: LeadDraft }
   | { ok: false; code: "not_found" | "lead_not_question" };
 
-/** Заявка из ссылки «Сделать клиентом»: можно завести клиента или он уже есть. */
-export async function checkLeadStart(db: AdminClient, leadId: string): Promise<LeadStart> {
-  const { data, error } = await db.from("leads").select("kind, client_id").eq("id", leadId).maybeSingle();
+/** Заявка из «Сделать клиентом»: данные для формы или клиент, который из неё уже создан. */
+export async function loadLeadStart(db: AdminClient, leadId: string): Promise<LeadStart> {
+  const { data, error } = await db
+    .from("leads")
+    .select("id, number, kind, client_id, first_name, last_name, email, phone, message")
+    .eq("id", leadId)
+    .maybeSingle();
   if (error) throw error;
   if (!data) return { ok: false, code: "not_found" };
   if (data.kind !== "question") return { ok: false, code: "lead_not_question" };
-  return { ok: true, clientId: data.client_id };
+  if (data.client_id) return { ok: true, clientId: data.client_id };
+  const { id, number, email, phone, message } = data;
+  return { ok: true, clientId: null, lead: { id, number, name: fullName(data), email, phone, message } };
+}
+
+/** В браузер уходит только то, что видно в списке: без UTM, места карточки и Telegram id. */
+export function toLeadView(lead: QuestionLead): LeadView {
+  return {
+    id: lead.id,
+    number: lead.number,
+    createdAt: lead.created_at,
+    status: lead.status,
+    name: fullName(lead) || null,
+    phone: lead.phone,
+    email: lead.email,
+    message: lead.message,
+    client: lead.client_id ? { id: lead.client_id, name: lead.clients?.name ?? "" } : null,
+    handledBy: lead.handled_by_name,
+    handledAt: lead.handled_at,
+  };
 }
