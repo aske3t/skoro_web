@@ -284,11 +284,13 @@ export type Database = {
       }
       leads: {
         Row: {
+          admin_note: string | null
           client_id: string | null
           client_notified_at: string | null
           company_name: string | null
           created_at: string
           customer_type: string | null
+          decline_reason: string | null
           delivery_address: string | null
           delivery_at: string | null
           email: string
@@ -316,11 +318,13 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          admin_note?: string | null
           client_id?: string | null
           client_notified_at?: string | null
           company_name?: string | null
           created_at?: string
           customer_type?: string | null
+          decline_reason?: string | null
           delivery_address?: string | null
           delivery_at?: string | null
           email: string
@@ -347,11 +351,13 @@ export type Database = {
           utm?: Json | null
         }
         Update: {
+          admin_note?: string | null
           client_id?: string | null
           client_notified_at?: string | null
           company_name?: string | null
           created_at?: string
           customer_type?: string | null
+          decline_reason?: string | null
           delivery_address?: string | null
           delivery_at?: string | null
           email?: string
