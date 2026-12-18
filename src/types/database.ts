@@ -96,6 +96,8 @@ export type Database = {
           contact_phone: string | null
           created_at: string
           id: string
+          is_dropoff: boolean
+          is_pickup: boolean
           latitude: number | null
           longitude: number | null
           name: string
@@ -112,6 +114,8 @@ export type Database = {
           contact_phone?: string | null
           created_at?: string
           id?: string
+          is_dropoff?: boolean
+          is_pickup?: boolean
           latitude?: number | null
           longitude?: number | null
           name: string
@@ -127,6 +131,8 @@ export type Database = {
           contact_phone?: string | null
           created_at?: string
           id?: string
+          is_dropoff?: boolean
+          is_pickup?: boolean
           latitude?: number | null
           longitude?: number | null
           name?: string
