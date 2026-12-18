@@ -159,5 +159,7 @@ export function toLeadView(lead: QuestionLead): LeadView {
     client: lead.client_id ? { id: lead.client_id, name: lead.clients?.name ?? "" } : null,
     handledBy: lead.handled_by_name,
     handledAt: lead.handled_at,
+    note: lead.admin_note,
+    declineReason: lead.decline_reason,
   };
 }

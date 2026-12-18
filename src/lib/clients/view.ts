@@ -89,6 +89,9 @@ export type LeadView = {
   client: { id: string; name: string } | null;
   handledBy: string | null;
   handledAt: string | null;
+  /** Заметка «в решении» и причина отказа: только в админке, в группу не пишутся. */
+  note: string | null;
+  declineReason: string | null;
 };
 
 /** Регистр и диакритика не важны: «pekarna» находит «Pekárna». */

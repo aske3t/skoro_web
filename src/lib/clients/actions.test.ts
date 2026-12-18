@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fail, fakeSupabase, hasCall, ok, type QueryResult } from "@/test-utils/fake-supabase";
+import { argsOf, fail, fakeSupabase, hasCall, ok, type QueryResult } from "@/test-utils/fake-supabase";
 import { signInitData } from "@/test-utils/telegram-init-data";
 
 vi.mock("server-only", () => ({}));
@@ -10,7 +10,7 @@ vi.mock("../leads/ares.ts", () => ({ lookupIco: vi.fn() }));
 vi.mock("next/server", () => ({ after: (work: () => unknown) => work() }));
 
 import { lookupIco } from "../leads/ares";
-import type { ManualStage } from "../leads/stages";
+import type { LeadNoteField, ManualStage } from "../leads/stages";
 import { createAdminClient } from "../supabase/admin";
 import * as actions from "./actions";
 import { announceNewClient, refreshLead } from "./announce";
@@ -98,23 +98,10 @@ describe("openAdmin", () => {
     expect(queries).toEqual([]);
   });
 
-  it("leads to the form for a new cooperation lead", async () => {
-    const queries = useDb([ok({ kind: "question", client_id: null })]);
-    expect(await actions.openAdmin(withLead())).toEqual({ status: "ok", to: "new", leadId: LEAD_ID });
-    expect(hasCall(queries[0], "eq", "id", LEAD_ID)).toBe(true);
-  });
-
-  it("leads to the client already created from the lead", async () => {
-    useDb([ok({ kind: "question", client_id: CLIENT_ID })]);
-    expect(await actions.openAdmin(withLead())).toEqual({ status: "ok", to: "client", clientId: CLIENT_ID });
-  });
-
-  it.each([
-    ["a missing lead", null, "not_found"],
-    ["an order lead", { kind: "order", client_id: null }, "lead_not_question"],
-  ])("refuses %s", async (_, row, code) => {
-    useDb([ok(row)]);
-    expect(await actions.openAdmin(withLead())).toEqual({ status: "error", code });
+  it("leads to the lead card; the card page checks the lead itself", async () => {
+    const queries = useDb([]);
+    expect(await actions.openAdmin(withLead(`lead_${LEAD_ID.toUpperCase()}`))).toEqual({ status: "ok", to: "lead", leadId: LEAD_ID });
+    expect(queries).toEqual([]);
   });
 });
 
@@ -293,10 +280,50 @@ describe("leads", () => {
     expect(JSON.stringify(state)).not.toMatch(/100777|utm|google/);
   });
 
+  it("opens one lead with its note and reason, but not a delivery lead or a broken id", async () => {
+    const queries = useDb([ok({ ...row, admin_note: "Перезвонить", decline_reason: null }), ok(null)]);
+    expect(await actions.loadLead(initData(), LEAD_ID)).toMatchObject({
+      status: "ok",
+      lead: { id: LEAD_ID, note: "Перезвонить", declineReason: null },
+    });
+    expect(hasCall(queries[0], "eq", "kind", "question")).toBe(true);
+    expect(await actions.loadLead(initData(), LEAD_ID)).toEqual({ status: "error", code: "not_found" });
+    expect(await actions.loadLead(initData(), "lead_1")).toEqual({ status: "error", code: "not_found" });
+    expect(queries).toHaveLength(2);
+  });
+
   it("changes the stage and rebuilds the card in the group", async () => {
     useDb([ok(row)]);
     expect(await actions.setLeadStage(initData(), LEAD_ID, "deciding")).toMatchObject({ status: "ok", changed: true });
     expect(vi.mocked(refreshLead).mock.calls.map(([, id]) => id)).toEqual([LEAD_ID]);
+  });
+
+  it("declines only with a reason, saved trimmed", async () => {
+    let queries = useDb([]);
+    for (const reason of [undefined, "", "   "]) {
+      expect(await actions.setLeadStage(initData(), LEAD_ID, "declined", reason)).toEqual({
+        status: "error",
+        code: "validation",
+        fieldErrors: { reason: "required" },
+      });
+    }
+    expect(await actions.setLeadStage(initData(), LEAD_ID, "declined", "x".repeat(1001))).toMatchObject({
+      fieldErrors: { reason: "too_long" },
+    });
+    expect(queries).toEqual([]);
+
+    queries = useDb([ok({ ...row, status: "declined", decline_reason: "Дорого" })]);
+    expect(await actions.setLeadStage(initData(), LEAD_ID, "declined", "  Дорого  ")).toMatchObject({
+      status: "ok",
+      lead: { status: "declined", declineReason: "Дорого" },
+    });
+    expect(argsOf(queries[0], "update")?.[0]).toMatchObject({ status: "declined", decline_reason: "Дорого", handled_by_name: "Анна" });
+  });
+
+  it("does not rebuild the card when another admin was first", async () => {
+    useDb([ok(null), ok({ ...row, status: "signed" })]);
+    expect(await actions.setLeadStage(initData(), LEAD_ID, "deciding")).toMatchObject({ status: "ok", changed: false });
+    expect(refreshLead).not.toHaveBeenCalled();
   });
 
   it("does not accept signed, an unknown stage or a broken id", async () => {
@@ -305,6 +332,36 @@ describe("leads", () => {
       expect(await actions.setLeadStage(initData(), LEAD_ID, stage as ManualStage)).toEqual({ status: "error", code: "validation" });
     }
     expect(await actions.setLeadStage(initData(), "1", "deciding")).toEqual({ status: "error", code: "not_found" });
+    expect(queries).toEqual([]);
+  });
+
+  it("saves the note, clears it with an empty text and leaves the card in the group alone", async () => {
+    const queries = useDb([ok({ ...row, admin_note: "Перезвонить в январе" }), ok({ ...row, admin_note: null })]);
+    expect(await actions.saveLeadNote(initData(), LEAD_ID, "note", " Перезвонить в январе ")).toMatchObject({
+      status: "ok",
+      changed: true,
+      lead: { note: "Перезвонить в январе" },
+    });
+    expect(await actions.saveLeadNote(initData(), LEAD_ID, "note", "  ")).toMatchObject({ status: "ok", lead: { note: null } });
+    expect(queries.map((q) => argsOf(q, "update")?.[0])).toEqual([{ admin_note: "Перезвонить в январе" }, { admin_note: null }]);
+    expect(refreshLead).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty reason, a long note, an unknown field and a broken id", async () => {
+    const queries = useDb([]);
+    expect(await actions.saveLeadNote(initData(), LEAD_ID, "reason", "")).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { reason: "required" },
+    });
+    expect(await actions.saveLeadNote(initData(), LEAD_ID, "note", "x".repeat(1001))).toMatchObject({
+      fieldErrors: { note: "too_long" },
+    });
+    expect(await actions.saveLeadNote(initData(), LEAD_ID, "note", { text: "x" } as unknown as string)).toMatchObject({
+      fieldErrors: { note: "invalid" },
+    });
+    expect(await actions.saveLeadNote(initData(), LEAD_ID, "status" as LeadNoteField, "x")).toEqual({ status: "error", code: "validation" });
+    expect(await actions.saveLeadNote(initData(), "1", "note", "x")).toEqual({ status: "error", code: "not_found" });
     expect(queries).toEqual([]);
   });
 });

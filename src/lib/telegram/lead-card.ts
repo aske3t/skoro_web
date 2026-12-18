@@ -6,7 +6,7 @@ import { botApi } from "./bot-api.ts";
 import { buildQuestionKeyboard } from "./lead-keyboard.ts";
 import { formatStageNote } from "./lead-message.ts";
 
-/** Карточка вопроса собирается из БД: одинакова после кнопки в группе и после правки в админке. */
+/** Карточка вопроса собирается из БД после правки в админке. Заметок админов в ней нет: группу читают все. */
 export function buildQuestionCard(lead: QuestionLead) {
   const notes = [
     lead.clients && `👤 Клиент: <b>${escapeHtml(lead.clients.name)}</b>`,
@@ -17,7 +17,7 @@ export function buildQuestionCard(lead: QuestionLead) {
     options: {
       parse_mode: "HTML" as const,
       link_preview_options: { is_disabled: true },
-      reply_markup: buildQuestionKeyboard(lead.id, lead.status, lead.client_id !== null),
+      reply_markup: buildQuestionKeyboard(lead.id),
     },
   };
 }

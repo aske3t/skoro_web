@@ -3,10 +3,10 @@
 import { after } from "next/server";
 import type { AdminClient } from "../supabase/admin.ts";
 import { checkIco, type IcoCheckResult } from "../leads/ico-check.ts";
-import { listQuestionLeads, setQuestionStage } from "../leads/question-leads.ts";
-import { isManualStage, type ManualStage } from "../leads/stages.ts";
+import { listQuestionLeads, loadQuestionLead, saveQuestionNote, setQuestionStage, type StageResult } from "../leads/question-leads.ts";
+import { isLeadNoteField, isManualStage, LEAD_NOTE_MAX, type LeadNoteField, type ManualStage } from "../leads/stages.ts";
 import { announceNewClient, refreshLead } from "./announce.ts";
-import type { ClientFieldErrors } from "./constants.ts";
+import type { ClientFieldErrorCode, ClientFieldErrors } from "./constants.ts";
 import { buildCreatePayload, createErrorCode, parseNewClient, type NewClient } from "./create.ts";
 import { listClients, loadClientCard, loadLeadStart, loadSlots, toLeadView } from "./queries.ts";
 import { isUuid, parseLeadStart } from "./start-param.ts";
@@ -16,23 +16,16 @@ import { withAdmin, type AdminError } from "./with-admin.ts";
 // Server Actions админки клиентов (ADR-0007 §2). Каждый доступен любому запросу из интернета,
 // поэтому каждый — целиком внутри withAdmin. Тест перебирает все экспорты этого файла.
 
-export type OpenAdminState =
-  | { status: "ok"; to: "clients" }
-  | { status: "ok"; to: "client"; clientId: string }
-  | { status: "ok"; to: "new"; leadId: string }
-  | AdminError;
+export type OpenAdminState = { status: "ok"; to: "clients" } | { status: "ok"; to: "lead"; leadId: string } | AdminError;
 
-/** Точка входа: список или, по прямой ссылке с заявки, — форма либо уже созданный клиент. */
+/**
+ * Точка входа: список клиентов или, по кнопке «Открыть заявку» в группе, — карточка заявки.
+ * Есть ли такая заявка, проверит её страница.
+ */
 export async function openAdmin(initData: string): Promise<OpenAdminState> {
-  return withAdmin<Exclude<OpenAdminState, AdminError>>(initData, "open admin", async (db, admin) => {
+  return withAdmin<Exclude<OpenAdminState, AdminError>>(initData, "open admin", async (_db, admin) => {
     const leadId = parseLeadStart(admin.startParam);
-    if (!leadId) return { status: "ok", to: "clients" };
-
-    const lead = await loadLeadStart(db, leadId);
-    if (!lead.ok) return { status: "error", code: lead.code };
-    return lead.clientId
-      ? { status: "ok", to: "client", clientId: lead.clientId }
-      : { status: "ok", to: "new", leadId };
+    return leadId ? { status: "ok", to: "lead", leadId } : { status: "ok", to: "clients" };
   });
 }
 
@@ -142,17 +135,80 @@ export async function loadLeads(initData: string): Promise<LeadListState> {
   }));
 }
 
-/** `changed: false` — статус уже сменил другой админ; в `lead` то, что сейчас в БД. */
-export type SetLeadStageState = { status: "ok"; lead: LeadView; changed: boolean } | AdminError;
+export type LeadState = { status: "ok"; lead: LeadView } | AdminError;
 
-export async function setLeadStage(initData: string, leadId: string, stage: ManualStage): Promise<SetLeadStageState> {
-  return withAdmin<Exclude<SetLeadStageState, AdminError>>(initData, "set lead stage", async (db, admin) => {
-    if (!isUuid(leadId)) return { status: "error", code: "not_found" };
-    if (!isManualStage(stage)) return { status: "error", code: "validation" };
-
-    const result = await setQuestionStage(db, leadId, stage, { id: admin.telegramId, name: admin.name });
-    if (result.code === "not_found") return { status: "error", code: "not_found" };
-    after(() => refreshLead(db, leadId));
-    return { status: "ok", lead: toLeadView(result.lead), changed: result.code === "ok" };
+/** Карточка одной заявки: сюда ведёт кнопка «Открыть заявку» в группе. */
+export async function loadLead(initData: string, leadId: string): Promise<LeadState> {
+  return withAdmin<Exclude<LeadState, AdminError>>(initData, "load lead", async (db) => {
+    const lead = isUuid(leadId) ? await loadQuestionLead(db, leadId) : null;
+    return lead ? { status: "ok", lead: toLeadView(lead) } : { status: "error", code: "not_found" };
   });
+}
+
+/**
+ * `changed: false` — статус уже сменил другой админ, ничего не записано; в `lead` то, что сейчас в БД.
+ * Ошибки полей — по ключу `note` или `reason`.
+ */
+export type LeadChangeState =
+  | { status: "ok"; lead: LeadView; changed: boolean }
+  | (AdminError & { fieldErrors?: ClientFieldErrors });
+
+type NoteText = { ok: true; text: string | null } | { ok: false; code: ClientFieldErrorCode };
+
+/** Пустой текст — `null`. Причину отказа пустой не сохранить. */
+function parseNote(raw: unknown, required: boolean): NoteText {
+  if (raw !== undefined && raw !== null && typeof raw !== "string") return { ok: false, code: "invalid" };
+  const text = (raw ?? "").trim();
+  if (!text) return required ? { ok: false, code: "required" } : { ok: true, text: null };
+  return text.length > LEAD_NOTE_MAX ? { ok: false, code: "too_long" } : { ok: true, text };
+}
+
+function changeResult(result: StageResult): LeadChangeState {
+  if (result.code === "not_found") return { status: "error", code: "not_found" };
+  return { status: "ok", lead: toLeadView(result.lead), changed: result.code === "ok" };
+}
+
+/** «В решении» или «Отказался». Отказ — только с причиной (`reason`). */
+export async function setLeadStage(
+  initData: string,
+  leadId: string,
+  stage: ManualStage,
+  reason?: string,
+): Promise<LeadChangeState> {
+  return withAdmin<{ status: "ok"; lead: LeadView; changed: boolean }, Exclude<LeadChangeState, { status: "ok" }>>(
+    initData,
+    "set lead stage",
+    async (db, admin) => {
+      if (!isUuid(leadId)) return { status: "error", code: "not_found" };
+      if (!isManualStage(stage)) return { status: "error", code: "validation" };
+      const note = stage === "declined" ? parseNote(reason, true) : ({ ok: true, text: null } as const);
+      if (!note.ok) return { status: "error", code: "validation", fieldErrors: { reason: note.code } };
+
+      const result = await setQuestionStage(db, leadId, stage, { id: admin.telegramId, name: admin.name }, note.text);
+      // Статус виден в карточке в группе. Заметок там нет, поэтому после них карточку не трогаем.
+      if (result.code === "ok") after(() => refreshLead(db, leadId));
+      return changeResult(result);
+    },
+  );
+}
+
+/** Заметка «в решении» (`note`) или причина отказа (`reason`). */
+export async function saveLeadNote(
+  initData: string,
+  leadId: string,
+  field: LeadNoteField,
+  text: string,
+): Promise<LeadChangeState> {
+  return withAdmin<{ status: "ok"; lead: LeadView; changed: boolean }, Exclude<LeadChangeState, { status: "ok" }>>(
+    initData,
+    "save lead note",
+    async (db) => {
+      if (!isUuid(leadId)) return { status: "error", code: "not_found" };
+      if (!isLeadNoteField(field)) return { status: "error", code: "validation" };
+      const note = parseNote(text, field === "reason");
+      if (!note.ok) return { status: "error", code: "validation", fieldErrors: { [field]: note.code } };
+
+      return changeResult(await saveQuestionNote(db, leadId, field, note.text));
+    },
+  );
 }

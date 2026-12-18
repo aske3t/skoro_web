@@ -55,35 +55,27 @@ describe("leadKeyboardFor", () => {
     expect(leadKeyboardFor({ id, kind: "delivery" })).toEqual(buildLeadKeyboard(id));
   });
 
-  it("gives a question the stages of a new lead", () => {
-    expect(leadKeyboardFor({ id, kind: "question" })).toEqual(buildQuestionKeyboard(id, "new", false));
+  it("gives a question the link to its card in the admin", () => {
+    expect(leadKeyboardFor({ id, kind: "question" })).toEqual(buildQuestionKeyboard(id));
   });
 });
 
 describe("buildQuestionKeyboard", () => {
   const id = "3f2b8c1e-9a47-4d6b-8e5f-1a2b3c4d5e6f";
-  const rows = (status: string, hasClient = false) =>
-    buildQuestionKeyboard(id, status, hasClient).inline_keyboard.map((row) =>
-      row.map((b) => ("url" in b ? b.url : parseCallbackData(b.callback_data)?.action)),
-    );
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([
-    ["new", [["deciding", "declined"]]],
-    ["deciding", [["declined"]]],
-    ["declined", [["deciding"]]],
-    ["spam", []],
-  ])("%s without the Mini App address", (status, expected) => {
+  it("has no buttons without the Mini App address: stages are set only in the admin", () => {
     vi.stubEnv("TELEGRAM_BOT_USERNAME", "skoro_bot");
     vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "");
-    expect(rows(status)).toEqual(expected);
+    expect(buildQuestionKeyboard(id).inline_keyboard).toEqual([]);
   });
 
-  it("links to the Mini App with the lead, until there is a client", () => {
+  it("links to the lead in the Mini App", () => {
     vi.stubEnv("TELEGRAM_BOT_USERNAME", "@skoro_bot");
     vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "clients");
-    expect(rows("deciding")).toEqual([["declined"], [`https://t.me/skoro_bot/clients?startapp=lead_${id}`]]);
-    expect(rows("signed", true)).toEqual([]);
+    expect(buildQuestionKeyboard(id).inline_keyboard).toEqual([
+      [{ text: "📋 Открыть заявку", url: `https://t.me/skoro_bot/clients?startapp=lead_${id}` }],
+    ]);
   });
 });
 

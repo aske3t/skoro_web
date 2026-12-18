@@ -1,7 +1,7 @@
 import { Bot } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fail, fakeSupabase, ok, type QueryResult } from "@/test-utils/fake-supabase";
+import { fakeSupabase, ok } from "@/test-utils/fake-supabase";
 import type { QuestionLead } from "../leads/question-leads";
 
 vi.mock("server-only", () => ({}));
@@ -10,7 +10,6 @@ vi.mock("./bot-api.ts", () => ({ botApi: vi.fn() }));
 
 import { createAdminClient } from "../supabase/admin";
 import { botApi } from "./bot-api";
-import { buildLeadCallback } from "./callback-data";
 import { registerLeadCallbacks } from "./lead-callbacks";
 import { buildQuestionCard, refreshQuestionCard } from "./lead-card";
 
@@ -43,6 +42,8 @@ const lead = (over: Partial<QuestionLead> = {}): QuestionLead => ({
   status: "new",
   handled_by_name: null,
   handled_at: null,
+  admin_note: null,
+  decline_reason: null,
   client_id: null,
   tg_chat_id: -100,
   tg_message_id: 5,
@@ -65,17 +66,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const OPEN_LEAD = [[{ text: "📋 Открыть заявку", url: `https://t.me/skoro_bot/clients?startapp=lead_${LEAD}` }]];
+
 describe("buildQuestionCard", () => {
-  it("shows the stage and leaves the way to a client", () => {
-    const card = buildQuestionCard(lead({ ...handled, status: "deciding" }));
-    expect(card.text).toContain("🤔 В решении · <b>Анна</b> · 17.12.2026, 11:00");
-    expect(card.options.reply_markup.inline_keyboard.flat().map((b) => b.text)).toEqual(["❌ Отказался", "👤 Сделать клиентом"]);
+  it("shows the stage, but not the admins' note and reason: the whole group reads it", () => {
+    const card = buildQuestionCard(
+      lead({ ...handled, status: "declined", admin_note: "Заметка Анны", decline_reason: "Дорого" }),
+    );
+    expect(card.text).toContain("❌ Отказался · <b>Анна</b> · 17.12.2026, 11:00");
+    expect(card.text).not.toMatch(/Заметка Анны|Дорого/);
+    expect(card.options.reply_markup.inline_keyboard).toEqual(OPEN_LEAD);
   });
 
-  it("shows the client and no buttons after signing", () => {
+  it("shows the client after signing and still opens the lead", () => {
     const card = buildQuestionCard(signed);
     expect(card.text).toContain("👤 Клиент: <b>Цветы &lt;А&gt;</b>\n✍️ Подписан · <b>Анна</b>");
-    expect(card.options.reply_markup.inline_keyboard).toEqual([]);
+    expect(card.options.reply_markup.inline_keyboard).toEqual(OPEN_LEAD);
+  });
+
+  it("has no buttons without the Mini App settings", () => {
+    vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "");
+    expect(buildQuestionCard(lead()).options.reply_markup.inline_keyboard).toEqual([]);
   });
 });
 
@@ -101,9 +112,10 @@ describe("refreshQuestionCard", () => {
   });
 });
 
-describe("stage buttons in the group", () => {
-  async function press(from: number, results: QueryResult[], action: "deciding" | "declined" = "declined") {
-    const { db, queries } = fakeSupabase(results);
+// Кнопки статусов были под вопросами только в dev-группе (шаг 3). Теперь статусы — в админке.
+describe("old stage buttons in the group", () => {
+  async function press(from: number, action: "deciding" | "declined") {
+    const { db, queries } = fakeSupabase([]);
     vi.mocked(createAdminClient).mockReturnValue(db);
     const bot = new Bot("1:test", {
       botInfo: { id: 1, is_bot: true, first_name: "Skoro", username: "skoro_bot" } as UserFromGetMe,
@@ -120,7 +132,7 @@ describe("stage buttons in the group", () => {
         id: "1",
         from: { id: from, is_bot: false, first_name: "Анна" },
         chat_instance: "1",
-        data: buildLeadCallback(action, LEAD),
+        data: `lead:${action}:${LEAD}`,
         message: { message_id: 5, date: 0, chat: { id: -100, type: "supergroup", title: "Заявки" } },
       },
     } as Update);
@@ -128,29 +140,15 @@ describe("stage buttons in the group", () => {
     return { answer: of("answerCallbackQuery"), edit: of("editMessageText"), queries };
   }
 
-  it("lets an admin change the stage and rebuilds the card", async () => {
-    const { answer, edit } = await press(ADMIN, [ok(lead({ ...handled, status: "declined" }))]);
-    expect(answer).toMatchObject({ text: "❌ Отказался", show_alert: false });
-    expect(edit?.text).toContain("❌ Отказался · <b>Анна</b>");
-  });
-
-  it.each([COURIER, 999])("refuses %s before touching the database", async (from) => {
-    const { answer, edit } = await press(from, []);
-    expect(answer).toMatchObject({ text: "Это действие доступно только администраторам.", show_alert: true });
+  it.each([
+    [ADMIN, "deciding"],
+    [ADMIN, "declined"],
+    [COURIER, "declined"],
+  ] as const)("answers %s pressing %s as an unknown button and changes nothing", async (from, action) => {
+    const { answer, edit, queries } = await press(from, action);
+    expect(answer).toMatchObject({ text: "Неизвестное действие.", show_alert: true });
     expect(edit).toBeUndefined();
+    expect(queries).toEqual([]);
     expect(createAdminClient).not.toHaveBeenCalled();
-  });
-
-  it("shows the current state when the lead is already signed", async () => {
-    const { answer, edit } = await press(ADMIN, [ok(null), ok(signed)]);
-    expect(answer).toMatchObject({ text: "Статус заявки уже другой: ✍️ Подписан.", show_alert: true });
-    expect(edit?.text).toContain("👤 Клиент:");
-  });
-
-  it("answers when the database fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const { answer, edit } = await press(ADMIN, [fail("42501")]);
-    expect(answer).toMatchObject({ show_alert: true });
-    expect(edit).toBeUndefined();
   });
 });

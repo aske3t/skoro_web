@@ -15,8 +15,7 @@ export function AdminStart() {
     if (state?.status !== "ok") return;
     // replace: «назад» не должно возвращать на точку входа, она сразу уведёт обратно.
     if (state.to === "clients") router.replace("/tg/admin/clients");
-    else if (state.to === "client") router.replace(`/tg/admin/clients/${state.clientId}`);
-    else router.replace(`/tg/admin/clients/new?lead=${state.leadId}`);
+    else router.replace(`/tg/admin/leads/${state.leadId}`);
   }, [state, router]);
 
   return state?.status === "error" ? <AdminError code={state.code} /> : <Hint>Загружаем…</Hint>;

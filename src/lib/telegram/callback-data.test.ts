@@ -12,7 +12,6 @@ describe("callback data", () => {
     });
     expect(parseCallbackData(buildLeadCallback("spam", ID))?.action).toBe("spam");
     expect(parseCallbackData(buildLeadCallback("email", ID))?.action).toBe("email");
-    expect(parseCallbackData(buildLeadCallback("declined", ID))?.action).toBe("declined");
   });
 
   it("fits the 64-byte Telegram limit", () => {
@@ -32,6 +31,8 @@ describe("callback data", () => {
     "lead:take:not-a-uuid",
     `lead:delete:${ID}`,
     `lead:signed:${ID}`, // «Подписан» ставит только создание клиента
+    `lead:deciding:${ID}`, // статусы вопроса — только в админке (P-55)
+    `lead:declined:${ID}`,
     `order:take:${ID}`,
     `lead:take:${ID}:extra`,
   ])("rejects %j", (data) => {

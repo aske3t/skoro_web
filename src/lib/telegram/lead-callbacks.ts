@@ -1,18 +1,15 @@
 import type { Bot, Context } from "grammy";
-import { createAdminClient, type AdminClient } from "../supabase/admin.ts";
+import { createAdminClient } from "../supabase/admin.ts";
 import { formatLeadMessage } from "../leads/notify.ts";
-import { setQuestionStage } from "../leads/question-leads.ts";
-import { isManualStage, STAGE_LABEL, type ManualStage, type QuestionStatus } from "../leads/stages.ts";
 import { parseCallbackData } from "./callback-data.ts";
 import { applyLeadAction, getLead, type HandledLead } from "./lead-actions.ts";
-import { buildQuestionCard } from "./lead-card.ts";
 import { sendClientEmailIfNeeded, type ClientEmailResult } from "./lead-email.ts";
 import { buildRetryEmailKeyboard } from "./lead-keyboard.ts";
 import { displayName, formatEmailNote, formatHandledNote } from "./lead-message.ts";
 import { isAdminFromEnv } from "./permissions.ts";
-import { telegramErrorText } from "./telegram-errors.ts";
 
 const TEXT = {
+  // Сюда же попадают старые кнопки статусов вопроса (были только в dev-группе): статусы теперь в админке.
   unknown: "Неизвестное действие.",
   forbidden: "Это действие доступно только администраторам.",
   notFound: "Заявка не найдена.",
@@ -25,7 +22,6 @@ const TEXT = {
   emailNotApplicable: "Письмо клиенту для этой заявки не нужно.",
   alreadyHandled: (name: string | null) =>
     name ? `Заявку уже обработал(а): ${name}.` : "Заявка уже обработана.",
-  stageUnchanged: (status: string) => `Статус заявки уже другой: ${STAGE_LABEL[status as QuestionStatus] ?? status}.`,
 } as const;
 
 const EMAIL_RESULT_TEXT: Record<ClientEmailResult, string> = {
@@ -71,32 +67,9 @@ async function renderHandled(ctx: Context, lead: HandledLead, email: ClientEmail
   }
 }
 
-/** «В решении» / «Отказался» у вопроса. Карточка пересобирается и тогда, когда статус уже сменил другой админ. */
-async function changeStage(ctx: Context, db: AdminClient, leadId: string, stage: ManualStage): Promise<void> {
-  if (!ctx.from) return;
-  let result;
-  try {
-    result = await setQuestionStage(db, leadId, stage, { id: ctx.from.id, name: displayName(ctx.from) });
-  } catch (error) {
-    console.error("[telegram] lead stage failed:", (error as { code?: string }).code ?? "unknown error");
-    return answer(ctx, TEXT.error, true);
-  }
-  if (result.code === "not_found") return answer(ctx, TEXT.notFound, true);
-
-  if (result.code === "ok") await answer(ctx, STAGE_LABEL[stage]);
-  else await answer(ctx, TEXT.stageUnchanged(result.lead.status), true);
-
-  const card = buildQuestionCard(result.lead);
-  try {
-    await ctx.editMessageText(card.text, card.options);
-  } catch (error) {
-    console.error("[telegram] edit message failed:", telegramErrorText(error));
-  }
-}
-
 /**
- * Кнопки под заявкой. Доставка: «Взял в работу» / «Спам» (только из статуса `new`) и
- * «Отправить письмо повторно». Вопрос: «В решении» / «Отказался». Только админы.
+ * Кнопки под заявкой на доставку: «Взял в работу» / «Спам» (только из статуса `new`) и
+ * «Отправить письмо повторно». Только админы. У вопроса кнопка одна — ссылка в админку.
  */
 export function registerLeadCallbacks(bot: Bot): void {
   bot.on("callback_query:data", async (ctx) => {
@@ -105,8 +78,6 @@ export function registerLeadCallbacks(bot: Bot): void {
     if (!isAdminFromEnv(ctx.from.id)) return answer(ctx, TEXT.forbidden, true);
 
     const db = createAdminClient();
-
-    if (isManualStage(parsed.action)) return changeStage(ctx, db, parsed.leadId, parsed.action);
 
     if (parsed.action === "email") {
       const found = await getLead(db, parsed.leadId);

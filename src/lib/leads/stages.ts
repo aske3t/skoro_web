@@ -24,6 +24,25 @@ export const STAGE_LABEL: Record<QuestionStatus, string> = {
   signed: "✍️ Подписан",
 };
 
+/** Лимит заметки и причины отказа; совпадает с check в миграции lead_notes. */
+export const LEAD_NOTE_MAX = 1000;
+
+/**
+ * Тексты админов к вопросу: заметка правится «в решении», причина — у отказа.
+ * Причину спрашивают при переводе в «Отказался», пустой её не сохранить.
+ */
+export const LEAD_NOTE_FIELDS = ["note", "reason"] as const;
+export type LeadNoteField = (typeof LEAD_NOTE_FIELDS)[number];
+
+export const NOTE_STATUS: Record<LeadNoteField, ManualStage> = {
+  note: "deciding",
+  reason: "declined",
+};
+
+export function isLeadNoteField(value: unknown): value is LeadNoteField {
+  return LEAD_NOTE_FIELDS.includes(value as LeadNoteField);
+}
+
 export function isManualStage(value: unknown): value is ManualStage {
   return MANUAL_STAGES.includes(value as ManualStage);
 }

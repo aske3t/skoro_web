@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { argsOf, fail, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
-import { listQuestionLeads, saveLeadCard, setQuestionStage } from "./question-leads";
-import { isManualStage, nextStages } from "./stages";
+import { listQuestionLeads, saveLeadCard, saveQuestionNote, setQuestionStage } from "./question-leads";
+import { isLeadNoteField, isManualStage, nextStages } from "./stages";
 
 const LEAD = "22222222-2222-4222-8222-222222222222";
 const ACTOR = { id: 100, name: "Анна" };
@@ -22,14 +22,26 @@ describe("stages", () => {
     expect(isManualStage("signed")).toBe(false);
     expect(isManualStage("deciding")).toBe(true);
   });
+
+  it("knows only the note and the reason", () => {
+    expect(isLeadNoteField("note")).toBe(true);
+    expect(isLeadNoteField("reason")).toBe(true);
+    expect(isLeadNoteField("admin_note")).toBe(false);
+  });
 });
 
 describe("setQuestionStage", () => {
-  it("changes only a question without a client, from an allowed status", async () => {
+  it("changes only a question without a client, from an allowed status, with the reason", async () => {
     const { db, queries } = fakeSupabase([ok({ id: LEAD, status: "declined" })]);
-    expect(await setQuestionStage(db, LEAD, "declined", ACTOR, NOW)).toMatchObject({ code: "ok" });
+    expect(await setQuestionStage(db, LEAD, "declined", ACTOR, "Дорого", NOW)).toMatchObject({ code: "ok" });
     expect(argsOf(queries[0], "update")).toEqual([
-      { status: "declined", handled_by_tg_id: 100, handled_by_name: "Анна", handled_at: NOW.toISOString() },
+      {
+        status: "declined",
+        handled_by_tg_id: 100,
+        handled_by_name: "Анна",
+        handled_at: NOW.toISOString(),
+        decline_reason: "Дорого",
+      },
     ]);
     expect(hasCall(queries[0], "eq", "id", LEAD)).toBe(true);
     expect(hasCall(queries[0], "eq", "kind", "question")).toBe(true);
@@ -37,9 +49,17 @@ describe("setQuestionStage", () => {
     expect(argsOf(queries[0], "in")).toEqual(["status", ["new", "deciding"]]);
   });
 
+  it("keeps the old reason when the lead goes back to deciding", async () => {
+    const { db, queries } = fakeSupabase([ok({ id: LEAD, status: "deciding" })]);
+    await setQuestionStage(db, LEAD, "deciding", ACTOR, "ignored", NOW);
+    const update = argsOf(queries[0], "update")?.[0] as Record<string, unknown>;
+    expect(update.status).toBe("deciding");
+    expect(Object.keys(update)).not.toContain("decline_reason");
+  });
+
   it("returns what is in the database when another admin was first", async () => {
     const { db } = fakeSupabase([ok(null), ok({ id: LEAD, status: "signed" })]);
-    expect(await setQuestionStage(db, LEAD, "declined", ACTOR, NOW)).toMatchObject({
+    expect(await setQuestionStage(db, LEAD, "declined", ACTOR, "Дорого", NOW)).toMatchObject({
       code: "unchanged",
       lead: { status: "signed" },
     });
@@ -48,6 +68,31 @@ describe("setQuestionStage", () => {
   it("reports an unknown lead and throws on a database error", async () => {
     expect(await setQuestionStage(fakeSupabase([ok(null), ok(null)]).db, LEAD, "deciding", ACTOR)).toEqual({ code: "not_found" });
     await expect(setQuestionStage(fakeSupabase([fail("23514")]).db, LEAD, "deciding", ACTOR)).rejects.toMatchObject({ code: "23514" });
+  });
+});
+
+describe("saveQuestionNote", () => {
+  it.each([
+    ["note", "deciding", { admin_note: "Перезвонить в январе" }],
+    ["reason", "declined", { decline_reason: "Перезвонить в январе" }],
+  ] as const)("writes the %s only while the lead is %s and has no client", async (field, status, update) => {
+    const { db, queries } = fakeSupabase([ok({ id: LEAD, status })]);
+    expect(await saveQuestionNote(db, LEAD, field, "Перезвонить в январе")).toMatchObject({ code: "ok" });
+    expect(argsOf(queries[0], "update")).toEqual([update]);
+    expect(hasCall(queries[0], "eq", "status", status)).toBe(true);
+    expect(hasCall(queries[0], "eq", "kind", "question")).toBe(true);
+    expect(hasCall(queries[0], "is", "client_id", null)).toBe(true);
+  });
+
+  it("clears the note with null", async () => {
+    const { db, queries } = fakeSupabase([ok({ id: LEAD, status: "deciding" })]);
+    await saveQuestionNote(db, LEAD, "note", null);
+    expect(argsOf(queries[0], "update")).toEqual([{ admin_note: null }]);
+  });
+
+  it("writes nothing and returns the current lead after another admin's change", async () => {
+    const { db } = fakeSupabase([ok(null), ok({ id: LEAD, status: "declined" })]);
+    expect(await saveQuestionNote(db, LEAD, "note", "x")).toMatchObject({ code: "unchanged", lead: { status: "declined" } });
   });
 });
 
