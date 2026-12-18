@@ -31,7 +31,7 @@ export type LeadNotification = Pick<
 export const LEAD_NOTIFICATION_COLUMNS =
   "id, number, created_at, kind, first_name, last_name, email, phone, message, utm, pickup_address, delivery_address, delivery_at, recipient_name, recipient_phone, payment_method, customer_type, ico, company_name, ico_verified" as const;
 
-/** Где лежит карточка заявки в группе. */
+/** Где лежит карточка заявки: группа «Заявки» или чат менеджера (`leadChatId`). */
 export type LeadCard = { chatId: number; messageId: number };
 
 type LeadNotifier = (
@@ -150,9 +150,20 @@ export function formatLeadMessage(lead: LeadNotification, note?: string): string
   return [header, message, footer].filter(Boolean).join("\n\n");
 }
 
+/**
+ * Куда уходит заявка. Доставка — в группу «Заявки» (`TELEGRAM_CHAT_ID`). Вопрос с сайта —
+ * в чат менеджера (`TELEGRAM_ADMIN_CHAT_ID`, решение владельца 2026-12-18, P-55); без этой
+ * переменной — тоже в «Заявки», чтобы вопрос не пропал.
+ */
+export function leadChatId(kind: string): string | undefined {
+  const leads = process.env.TELEGRAM_CHAT_ID || undefined;
+  if (kind === "question") return process.env.TELEGRAM_ADMIN_CHAT_ID || leads;
+  return leads;
+}
+
 const sendTelegram: LeadNotifier = async (text, lead, photo) => {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
+  const chatId = leadChatId(lead.kind);
   if (!token || !chatId) {
     console.warn("[leads] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set, skipping notification");
     return null;

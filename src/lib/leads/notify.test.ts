@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatLeadMessage, notifyNewLead, type LeadNotification } from "./notify";
+import { formatLeadMessage, leadChatId, notifyNewLead, type LeadNotification } from "./notify";
 
 const lead: LeadNotification = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -206,5 +206,32 @@ describe("notifyNewLead", () => {
   it("returns null and does not throw when Telegram refuses", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 403 })));
     expect(await notifyNewLead(lead)).toBeNull();
+  });
+
+  it("sends a question to the manager chat and a delivery to the leads group", async () => {
+    vi.stubEnv("TELEGRAM_ADMIN_CHAT_ID", "-500");
+    const fetchMock = vi.fn(async () => sent());
+    vi.stubGlobal("fetch", fetchMock);
+    await notifyNewLead({ ...lead, kind: "question" });
+    await notifyNewLead(lead);
+    const chats = fetchMock.mock.calls.map((call) => JSON.parse((call as unknown as [string, { body: string }])[1].body).chat_id);
+    expect(chats).toEqual(["-500", "-100"]);
+  });
+});
+
+describe("leadChatId", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends a question to the leads group when there is no manager chat", () => {
+    vi.stubEnv("TELEGRAM_CHAT_ID", "-100");
+    vi.stubEnv("TELEGRAM_ADMIN_CHAT_ID", "");
+    expect(leadChatId("question")).toBe("-100");
+  });
+
+  it("never sends a delivery lead to the manager chat", () => {
+    vi.stubEnv("TELEGRAM_CHAT_ID", "");
+    vi.stubEnv("TELEGRAM_ADMIN_CHAT_ID", "-500");
+    expect(leadChatId("delivery")).toBeUndefined();
+    expect(leadChatId("question")).toBe("-500");
   });
 });

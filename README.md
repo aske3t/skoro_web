@@ -29,7 +29,7 @@ Tests: `npm test` (vitest).
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | public | Google Maps Places (calculator address autocomplete) |
 | `SUPABASE_SECRET_KEY` | server | Secret key (`sb_secret_…`) or legacy `service_role`. Bypasses RLS; used only in `src/lib/supabase/admin.ts` to write contact form leads |
 | `TELEGRAM_BOT_TOKEN` | server | Bot token from @BotFather for new lead notifications |
-| `TELEGRAM_CHAT_ID` | server | Chat or group that receives lead notifications |
+| `TELEGRAM_CHAT_ID` | server | Group that receives delivery leads (and questions, if `TELEGRAM_ADMIN_CHAT_ID` is empty) |
 | `LEAD_IP_SALT` | server | Random string (≥ 32 chars) for hashing client IPs used in rate limiting |
 | `TELEGRAM_WEBHOOK_SECRET` | server | Compared against `X-Telegram-Bot-Api-Secret-Token` on incoming webhook requests (see [docs/telegram-bot.md](docs/telegram-bot.md)) |
 | `TELEGRAM_ADMIN_IDS` | server | Comma-separated Telegram user ids allowed to act as dispatcher in the staff bot |
@@ -38,7 +38,7 @@ Tests: `npm test` (vitest).
 | `TELEGRAM_CLIENT_BOT_USERNAME` | server | Client bot username without `@`, used in invite links |
 | `APP_URL` | server | Site address for bot webhooks and Mini App buttons; on Preview it carries the deployment protection bypass (see [docs/ops/telegram-dev.md](docs/ops/telegram-dev.md)) |
 | `TELEGRAM_COURIER_IDS` | server | Comma-separated Telegram user ids of couriers: they can accept, refuse with a reason and mark their own order delivered |
-| `TELEGRAM_ADMIN_CHAT_ID` | server | Chat where the service bot reports courier refusals and orders nobody accepted |
+| `TELEGRAM_ADMIN_CHAT_ID` | server | Manager chat: questions from the site, courier refusals, orders nobody accepted, new clients |
 | `CRON_SECRET` | server | Bearer secret of `POST /api/cron/orders`; the same value lives in Supabase Vault as `cron_secret` (see [docs/ops/cron.md](docs/ops/cron.md)) |
 | `RESEND_API_KEY` | server | Resend API key (sending access, domain `notify.skorouvas.cz`) for client emails |
 | `EMAIL_FROM` | server | Sender, e.g. `SKORO u vás <noreply@notify.skorouvas.cz>` |
