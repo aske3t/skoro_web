@@ -155,6 +155,22 @@ describe("loadOrderView", () => {
     expect(hasCall(queries[0], "eq", "id", ORDER_ID)).toBe(true);
   });
 
+  it("names the drop-off point in a delivery to a depot", async () => {
+    const depot = { id: "55555555-5555-4555-8555-555555555555", name: "Депо", address: "Brno, Depo 5" };
+    const toDepot = {
+      ...formData,
+      deliveryLocationId: depot.id,
+      deliveryAddress: null,
+      deliveryLocation: depot,
+    };
+    const view = await loadOrderView(fakeSupabase([ok(row({ form_data: toDepot, to_address: depot.address }))]).db, ORDER_ID);
+    expect(view?.summary.slice(0, 2)).toEqual([
+      { field: "pickup", label: "Откуда", value: "Склад, Brno, Skladová 1" },
+      { field: "deliveryAddress", label: "Куда", value: "Депо, Brno, Depo 5" },
+    ]);
+    expect(view?.toAddress).toBe("Brno, Depo 5");
+  });
+
   it("prefers the client's own option name", async () => {
     const view = await loadOrderView(
       fakeSupabase([ok(row({ client_options: { custom_name: "Своя доставка", service_options: { name: "X", form_kind: "city_delivery" } } }))]).db,

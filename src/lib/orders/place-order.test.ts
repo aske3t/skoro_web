@@ -35,7 +35,14 @@ const SLOTS = [
   { id: "slot-day", slug: "slot_day", label: "В течение дня", base_price: 150, max_lead_minutes: null, display_order: 3 },
 ];
 const slotData = (): QueryResult[] => [ok(SLOTS), ok({ operating_start_minute: 360, operating_end_minute: 1440 })];
-const LOCATIONS = [{ id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1" }];
+const DEPOT_ID = "55555555-5555-4555-8555-555555555555";
+const WAREHOUSE = { id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1" };
+const DEPOT = { id: DEPOT_ID, name: "Депо", address: "Brno, Depo 5" };
+// Строки client_locations, как их отдаёт PostgREST.
+const LOCATIONS = [
+  { ...WAREHOUSE, is_pickup: true, is_dropoff: false },
+  { ...DEPOT, is_pickup: false, is_dropoff: true },
+];
 
 const BASE_FORM = { pickupAddress: "Brno, Česká 1", deliveryAddress: "Brno, Veveří 2" };
 
@@ -100,8 +107,32 @@ describe("placeOrder", () => {
 
     expect(result).toMatchObject({ ok: true, order: { total: 200 } });
     expect(rpcArgs(queries)).toMatchObject({ p_from_address: "Brno, Skladová 1" });
-    expect(rpcArgs(queries)?.p_form_data).toMatchObject({ pickupLocation: LOCATIONS[0] });
+    expect(rpcArgs(queries)?.p_form_data).toMatchObject({ pickupLocation: WAREHOUSE, deliveryLocation: null });
     if (result.ok) expect(result.order.summary[0]).toMatchObject({ value: "Склад, Brno, Skladová 1" });
+  });
+
+  it("takes the delivery address from the client's drop-off point", async () => {
+    const { db, queries } = fakeSupabase([ok(optionRow()), ok(LOCATIONS), ...slotData(), ok({ id: ORDER_ID, number: 17 })]);
+    const result = await placeOrder(db, input({ pickupAddress: "Brno, Česká 1", deliveryLocationId: DEPOT_ID }));
+
+    expect(result).toMatchObject({ ok: true, order: { total: 220 } });
+    expect(rpcArgs(queries)).toMatchObject({ p_from_address: "Brno, Česká 1", p_to_address: "Brno, Depo 5" });
+    // В снимке — только имя и адрес точки, без служебных полей.
+    expect(rpcArgs(queries)?.p_form_data).toMatchObject({
+      deliveryLocationId: DEPOT_ID,
+      deliveryAddress: null,
+      pickupLocation: null,
+      deliveryLocation: DEPOT,
+    });
+    expect((rpcArgs(queries)?.p_form_data as { deliveryLocation: object }).deliveryLocation).toEqual(DEPOT);
+    if (result.ok) expect(result.order.summary[1]).toMatchObject({ value: "Депо, Brno, Depo 5" });
+  });
+
+  it("goes from a pickup point to a drop-off point", async () => {
+    const { db, queries } = fakeSupabase([ok(optionRow()), ok(LOCATIONS), ...slotData(), ok({ id: ORDER_ID, number: 18 })]);
+    const result = await placeOrder(db, input({ pickupLocationId: LOCATION_ID, deliveryLocationId: DEPOT_ID }));
+    expect(result).toMatchObject({ ok: true });
+    expect(rpcArgs(queries)).toMatchObject({ p_from_address: "Brno, Skladová 1", p_to_address: "Brno, Depo 5" });
   });
 
   it("refuses a point that is not the client's", async () => {
@@ -109,6 +140,24 @@ describe("placeOrder", () => {
     const result = await placeOrder(db, input({ pickupLocationId: LOCATION_ID, deliveryAddress: "Brno" }));
     expect(result).toEqual({ ok: false, code: "validation", fieldErrors: { pickupLocationId: "invalid" } });
     expect(rpcArgs(queries)).toBeUndefined();
+  });
+
+  it("refuses a point used in the wrong role", async () => {
+    const { db, queries } = fakeSupabase([ok(optionRow()), ok(LOCATIONS)]);
+    // Депо — только пункт приёма, склад — только забор.
+    const result = await placeOrder(db, input({ pickupLocationId: DEPOT_ID, deliveryLocationId: LOCATION_ID }));
+    expect(result).toEqual({
+      ok: false,
+      code: "validation",
+      fieldErrors: { pickupLocationId: "invalid", deliveryLocationId: "invalid" },
+    });
+    expect(rpcArgs(queries)).toBeUndefined();
+  });
+
+  it("does not load the points for typed addresses", async () => {
+    const { db, queries } = fakeSupabase([ok(optionRow()), ...slotData(), ok({ id: ORDER_ID, number: 19 })]);
+    await placeOrder(db, input());
+    expect(queries.some((calls) => calls[0][1] === "client_locations")).toBe(false);
   });
 
   it("returns field errors and stops before pricing", async () => {

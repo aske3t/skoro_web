@@ -20,17 +20,18 @@ export async function loadSlotData(db: AdminClient): Promise<SlotData | null> {
   return { slots: slots.data, hours: config.data };
 }
 
-export type ClientLocation = { id: string; name: string; address: string };
+/** Точка клиента в форме заказа: забора («Откуда») и/или приёма («Куда», своз; P-56). */
+export type ClientLocation = { id: string; name: string; address: string; isPickup: boolean; isDropoff: boolean };
 
-/** Точки клиента для «Откуда» и проверки, что выбранная точка — его. */
+/** Точки клиента для «Откуда» и «Куда» и проверки, что выбранная точка — его и нужного типа. */
 export async function loadClientLocations(db: AdminClient, clientId: string): Promise<ClientLocation[]> {
   const { data, error } = await db
     .from("client_locations")
-    .select("id, name, address")
+    .select("id, name, address, is_pickup, is_dropoff")
     .eq("client_id", clientId)
     .order("created_at");
   if (error) throw error;
-  return data;
+  return data.map(({ is_pickup, is_dropoff, ...location }) => ({ ...location, isPickup: is_pickup, isDropoff: is_dropoff }));
 }
 
 /** Где лежит карточка заказа в группе: шаг 5 правит её по этим полям. */

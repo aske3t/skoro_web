@@ -3,6 +3,7 @@ import { cityDelivery } from "./city-delivery";
 import { getFormFieldErrors, getFormKind } from "./index";
 
 const LOCATION = "11111111-1111-4111-8111-111111111111";
+const DROPOFF = "22222222-2222-4222-8222-222222222222";
 const BASE = { pickupAddress: "Brno, Česká 1", deliveryAddress: "Brno, Veveří 2" };
 
 const parse = (input: Record<string, unknown>) => cityDelivery.schema.safeParse(input);
@@ -24,6 +25,7 @@ describe("city_delivery schema", () => {
     expect(valuesOf(BASE)).toEqual({
       pickupLocationId: null,
       pickupAddress: "Brno, Česká 1",
+      deliveryLocationId: null,
       deliveryAddress: "Brno, Veveří 2",
       recipientName: null,
       recipientPhone: null,
@@ -59,8 +61,32 @@ describe("city_delivery schema", () => {
     });
   });
 
-  it("requires the delivery address", () => {
-    expect(errorsOf({ pickupAddress: "Brno" })).toEqual({ deliveryAddress: "required" });
+  describe("delivery", () => {
+    it("requires an address or a drop-off point", () => {
+      expect(errorsOf({ pickupAddress: "Brno" })).toEqual({ deliveryAddress: "required" });
+    });
+
+    it("accepts a drop-off point instead of an address and prefers it when both are sent", () => {
+      const values = valuesOf({ ...BASE, deliveryLocationId: DROPOFF });
+      expect(values.deliveryLocationId).toBe(DROPOFF);
+      expect(values.deliveryAddress).toBeNull();
+      expect(valuesOf({ pickupAddress: "Brno", deliveryLocationId: DROPOFF }).deliveryLocationId).toBe(DROPOFF);
+    });
+
+    it("rejects a drop-off point that is not a uuid", () => {
+      expect(errorsOf({ ...BASE, deliveryLocationId: "depot" })).toEqual({ deliveryLocationId: "invalid" });
+    });
+
+    it("rejects the same point for pickup and delivery", () => {
+      expect(errorsOf({ pickupLocationId: LOCATION, deliveryLocationId: LOCATION })).toEqual({
+        deliveryLocationId: "invalid",
+      });
+    });
+
+    it("allows a pickup point and a drop-off point together", () => {
+      const values = valuesOf({ pickupLocationId: LOCATION, deliveryLocationId: DROPOFF });
+      expect(values).toMatchObject({ pickupAddress: null, deliveryAddress: null });
+    });
   });
 
   it("reuses the phone rule from leads", () => {
@@ -140,6 +166,12 @@ describe("city_delivery summary", () => {
       { field: "comment", label: "Комментарий по заказу", value: "Позвонить заранее" },
     ]);
   });
+
+  it("names the drop-off point instead of an address", () => {
+    const values = valuesOf({ pickupAddress: "Brno, Česká 1", deliveryLocationId: DROPOFF });
+    const lines = cityDelivery.summarize(values, { pickupLocationName: null, deliveryLocationName: "Депо" });
+    expect(lines[1]).toEqual({ field: "deliveryAddress", label: "Куда", value: "Депо" });
+  });
 });
 
 describe("city_delivery order helpers", () => {
@@ -149,11 +181,13 @@ describe("city_delivery order helpers", () => {
     expect(cityDelivery.pickupLocationId(values)).toBe(LOCATION);
     expect(cityDelivery.deliveryAt(valuesOf(BASE))).toBeNull();
     expect(cityDelivery.pickupLocationId(valuesOf(BASE))).toBeNull();
+    expect(cityDelivery.deliveryLocationId(valuesOf(BASE))).toBeNull();
+    expect(cityDelivery.deliveryLocationId(valuesOf({ ...BASE, deliveryLocationId: DROPOFF }))).toBe(DROPOFF);
   });
 
-  it("fill the order columns, with the point address when a point is chosen", () => {
+  it("fill the order columns, with the point addresses when points are chosen", () => {
     const typed = valuesOf({ ...BASE, recipientName: "Иван", recipientPhone: "777123456", comment: "Этаж 3" });
-    expect(cityDelivery.orderColumns(typed, { pickupAddress: null })).toEqual({
+    expect(cityDelivery.orderColumns(typed, { pickupAddress: null, deliveryAddress: null })).toEqual({
       fromAddress: "Brno, Česká 1",
       toAddress: "Brno, Veveří 2",
       recipientContact: "Иван, +420777123456",
@@ -161,11 +195,17 @@ describe("city_delivery order helpers", () => {
     });
 
     const atPoint = valuesOf({ pickupLocationId: LOCATION, deliveryAddress: "Brno" });
-    expect(cityDelivery.orderColumns(atPoint, { pickupAddress: "Brno, Skladová 1" })).toEqual({
+    expect(cityDelivery.orderColumns(atPoint, { pickupAddress: "Brno, Skladová 1", deliveryAddress: null })).toEqual({
       fromAddress: "Brno, Skladová 1",
       toAddress: "Brno",
       recipientContact: null,
       comment: null,
+    });
+
+    const toDepot = valuesOf({ pickupAddress: "Brno, Česká 1", deliveryLocationId: DROPOFF });
+    expect(cityDelivery.orderColumns(toDepot, { pickupAddress: null, deliveryAddress: "Brno, Depo 5" })).toMatchObject({
+      fromAddress: "Brno, Česká 1",
+      toAddress: "Brno, Depo 5",
     });
   });
 
@@ -174,6 +214,7 @@ describe("city_delivery order helpers", () => {
     expect(JSON.parse(JSON.stringify(cityDelivery.snapshot(values)))).toEqual({
       pickupLocationId: null,
       pickupAddress: "Brno, Česká 1",
+      deliveryLocationId: null,
       deliveryAddress: "Brno, Veveří 2",
       recipientName: null,
       recipientPhone: null,
@@ -209,6 +250,17 @@ describe("city_delivery snapshot", () => {
       paymentMethod: "invoice",
     };
     expect(cityDelivery.fromSnapshot(stored)).toEqual(valuesOf(BASE));
+  });
+
+  it("reads a snapshot from before drop-off points", () => {
+    const { deliveryLocationId, ...old } = JSON.parse(JSON.stringify(cityDelivery.snapshot(valuesOf(BASE))));
+    expect(deliveryLocationId).toBeNull();
+    expect(cityDelivery.fromSnapshot(old)).toEqual(valuesOf(BASE));
+  });
+
+  it("round-trips a drop-off point", () => {
+    const values = valuesOf({ pickupLocationId: LOCATION, deliveryLocationId: DROPOFF });
+    expect(cityDelivery.fromSnapshot(JSON.parse(JSON.stringify(cityDelivery.snapshot(values))))).toEqual(values);
   });
 
   it.each([null, "text", {}, { deliveryAddress: "Brno" }, { ...BASE, deliveryAt: "soon" }])(

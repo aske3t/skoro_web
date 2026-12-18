@@ -29,11 +29,13 @@ export const CITY_DELIVERY_LABELS = {
   asap: "Как можно скорее",
 } as const;
 
-// «Откуда» — точка клиента или адрес: нужно одно из двух, это проверяет схема.
+// «Откуда» и «Куда» — точка клиента или адрес: нужно одно из двух, это проверяет схема.
+// Точки «Куда» — пункты приёма клиента (своз, P-56).
 export const CITY_DELIVERY_FIELDS: readonly FormField[] = [
   { name: "pickupLocationId", type: "location", required: false, label: CITY_DELIVERY_LABELS.pickup },
   { name: "pickupAddress", type: "address", required: false, label: CITY_DELIVERY_LABELS.pickup },
-  { name: "deliveryAddress", type: "address", required: true, label: CITY_DELIVERY_LABELS.deliveryAddress },
+  { name: "deliveryLocationId", type: "location", required: false, label: CITY_DELIVERY_LABELS.deliveryAddress },
+  { name: "deliveryAddress", type: "address", required: false, label: CITY_DELIVERY_LABELS.deliveryAddress },
   { name: "recipientName", type: "text", required: false, label: CITY_DELIVERY_LABELS.recipientName },
   { name: "recipientPhone", type: "phone", required: false, label: CITY_DELIVERY_LABELS.recipientPhone },
   { name: "deliveryMode", type: "delivery_mode", required: true, label: CITY_DELIVERY_LABELS.deliveryTime },

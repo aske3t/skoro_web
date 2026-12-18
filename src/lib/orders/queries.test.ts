@@ -3,10 +3,16 @@ import { argsOf, fail, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supab
 import { listRecentOrders, loadClientLocations, saveOrderMessage } from "./queries";
 
 describe("loadClientLocations", () => {
-  it("reads only the client's points", async () => {
-    const points = [{ id: "p1", name: "Склад", address: "Brno" }];
-    const { db, queries } = fakeSupabase([ok(points)]);
-    expect(await loadClientLocations(db, "client-1")).toEqual(points);
+  it("reads only the client's points, with their kind", async () => {
+    const rows = [
+      { id: "p1", name: "Склад", address: "Brno", is_pickup: true, is_dropoff: false },
+      { id: "p2", name: "Депо", address: "Brno 5", is_pickup: false, is_dropoff: true },
+    ];
+    const { db, queries } = fakeSupabase([ok(rows)]);
+    expect(await loadClientLocations(db, "client-1")).toEqual([
+      { id: "p1", name: "Склад", address: "Brno", isPickup: true, isDropoff: false },
+      { id: "p2", name: "Депо", address: "Brno 5", isPickup: false, isDropoff: true },
+    ]);
     expect(hasCall(queries[0], "eq", "client_id", "client-1")).toBe(true);
   });
 

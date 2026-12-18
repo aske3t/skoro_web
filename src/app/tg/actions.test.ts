@@ -91,7 +91,7 @@ beforeEach(() => {
   vi.stubEnv("TELEGRAM_CLIENT_BOT_TOKEN", CLIENT_TOKEN);
   vi.mocked(resolveClientContact).mockResolvedValue({ ok: true, contact: CONTACT });
   vi.mocked(loadClientOption).mockResolvedValue(option());
-  vi.mocked(loadClientLocations).mockResolvedValue([{ id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1" }]);
+  vi.mocked(loadClientLocations).mockResolvedValue([{ id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1", isPickup: true, isDropoff: false }]);
   vi.mocked(placeOrder).mockResolvedValue({ ok: true, order: PLACED });
   vi.mocked(sendOrderCard).mockResolvedValue({ chatId: -100, messageId: 55 });
   vi.mocked(sendOrderReceived).mockResolvedValue();
@@ -151,7 +151,7 @@ describe("loadOrderForm", () => {
         optionName: "Доставка по городу",
         formKind: "city_delivery",
         paymentMethod: "invoice",
-        locations: [{ id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1" }],
+        locations: [{ id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1", isPickup: true, isDropoff: false }],
         defaults: { pickupLocationId: LOCATION_ID },
       },
     });
@@ -160,6 +160,15 @@ describe("loadOrderForm", () => {
 
   it("drops a default point that is not the client's", async () => {
     vi.mocked(loadClientOption).mockResolvedValue(option({ pickupLocationId: "44444444-4444-4444-8444-444444444444" }));
+    const state = await loadOrderForm(initData(), OPTION_ID);
+    expect(state.status === "ok" && state.form.defaults).toEqual({});
+  });
+
+  it("drops a default point that is only a drop-off point", async () => {
+    vi.mocked(loadClientOption).mockResolvedValue(option({ pickupLocationId: LOCATION_ID }));
+    vi.mocked(loadClientLocations).mockResolvedValue([
+      { id: LOCATION_ID, name: "Депо", address: "Brno, Depo 5", isPickup: false, isDropoff: true },
+    ]);
     const state = await loadOrderForm(initData(), OPTION_ID);
     expect(state.status === "ok" && state.form.defaults).toEqual({});
   });

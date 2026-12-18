@@ -19,7 +19,9 @@ const UUID_INPUT_MAX = 64;
 export type CityDeliveryValues = {
   pickupLocationId: string | null;
   pickupAddress: string | null;
-  deliveryAddress: string;
+  /** Пункт приёма клиента (своз, P-56); тогда `deliveryAddress` — `null`, адрес берётся из точки. */
+  deliveryLocationId: string | null;
+  deliveryAddress: string | null;
   recipientName: string | null;
   recipientPhone: string | null;
   /** `null` — как можно скорее. */
@@ -32,6 +34,7 @@ const schema = z
   .object({
     pickupLocationId: optionalText(UUID_INPUT_MAX).pipe(z.uuid({ error: "invalid" }).nullable()),
     pickupAddress: optionalText(ADDRESS_MAX),
+    deliveryLocationId: optionalText(UUID_INPUT_MAX).pipe(z.uuid({ error: "invalid" }).nullable()),
     deliveryAddress: optionalText(ADDRESS_MAX),
     recipientName: optionalText(NAME_MAX),
     recipientPhone: optionalText(PHONE_INPUT_MAX),
@@ -44,7 +47,11 @@ const schema = z
       ctx.addIssue({ code: "custom", message, path: [path] });
 
     if (!form.pickupLocationId && !form.pickupAddress) fail("pickupAddress", "required");
-    if (!form.deliveryAddress) fail("deliveryAddress", "required");
+    if (!form.deliveryLocationId && !form.deliveryAddress) fail("deliveryAddress", "required");
+    // Один заказ — один забор и одна доставка (P-56): из точки в неё же не возят.
+    if (form.pickupLocationId && form.pickupLocationId === form.deliveryLocationId) {
+      fail("deliveryLocationId", "invalid");
+    }
 
     let recipientPhone: string | null = null;
     if (form.recipientPhone) {
@@ -67,7 +74,8 @@ const schema = z
       pickupLocationId: form.pickupLocationId,
       // Выбрана точка — адрес берётся из неё, введённый текст не используется.
       pickupAddress: form.pickupLocationId ? null : form.pickupAddress,
-      deliveryAddress: form.deliveryAddress ?? "",
+      deliveryLocationId: form.deliveryLocationId,
+      deliveryAddress: form.deliveryLocationId ? null : form.deliveryAddress,
       recipientName: form.recipientName,
       recipientPhone,
       deliveryAt,
@@ -76,12 +84,13 @@ const schema = z
   });
 
 // Снимок из `orders.form_data`: те же значения, время — строкой ISO. Лишние поля
-// (точка, слот, оплата — их дописывает заказ) не мешают.
+// (точки, слот, оплата — их дописывает заказ) не мешают. У снимков до P-56 пункта приёма нет.
 const snapshotSchema = z
   .object({
     pickupLocationId: z.string().nullable(),
     pickupAddress: z.string().nullable(),
-    deliveryAddress: z.string(),
+    deliveryLocationId: z.string().nullable().default(null),
+    deliveryAddress: z.string().nullable(),
     recipientName: z.string().nullable(),
     recipientPhone: z.string().nullable(),
     deliveryAt: z.iso.datetime().nullable(),
@@ -106,7 +115,11 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
     const labels = CITY_DELIVERY_LABELS;
     const lines: FormSummaryLine[] = [
       { field: "pickup", label: labels.pickup, value: context.pickupLocationName ?? values.pickupAddress ?? "" },
-      { field: "deliveryAddress", label: labels.deliveryAddress, value: values.deliveryAddress },
+      {
+        field: "deliveryAddress",
+        label: labels.deliveryAddress,
+        value: context.deliveryLocationName ?? values.deliveryAddress ?? "",
+      },
       {
         field: "deliveryTime",
         label: labels.deliveryTime,
@@ -133,10 +146,14 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
     return values.pickupLocationId;
   },
 
+  deliveryLocationId(values) {
+    return values.deliveryLocationId;
+  },
+
   orderColumns(values, context) {
     return {
       fromAddress: context.pickupAddress ?? values.pickupAddress ?? "",
-      toAddress: values.deliveryAddress,
+      toAddress: context.deliveryAddress ?? values.deliveryAddress ?? "",
       recipientContact: [values.recipientName, values.recipientPhone].filter(Boolean).join(", ") || null,
       comment: values.comment,
     };

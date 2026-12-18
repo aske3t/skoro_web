@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Database, Json } from "@/types/database";
-import { getFormKind, type FormSummaryLine } from "../options/forms/index.ts";
+import { getFormKind, type FormSummaryContext, type FormSummaryLine } from "../options/forms/index.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import type { PlacedOrder } from "./place-order.ts";
 
@@ -162,17 +162,23 @@ type ViewRow = {
 };
 
 // Поля снимка, которые заказ дописывает к форме (place-order.ts). Битые — не повод терять карточку.
+// Пункта приёма (P-56) у заказов до него нет — тоже `null`.
+const point = z.object({ name: z.string(), address: z.string() }).nullable().catch(null);
 const snapshotExtras = z.object({
-  pickupLocation: z.object({ name: z.string(), address: z.string() }).nullable().catch(null),
+  pickupLocation: point,
+  deliveryLocation: point,
   slot: z.object({ label: z.string() }).nullable().catch(null),
   paymentMethod: z.string().nullable().catch(null),
 });
 
+const pointName = (location: { name: string; address: string } | null) =>
+  location ? `${location.name}, ${location.address}` : null;
+
 /** Сводка из снимка формы; если вид формы неизвестен или снимок не читается — из колонок заказа. */
-function summaryOf(row: ViewRow, formKind: string | undefined, pickupLocationName: string | null): FormSummaryLine[] {
+function summaryOf(row: ViewRow, formKind: string | undefined, context: FormSummaryContext): FormSummaryLine[] {
   const form = formKind ? getFormKind(formKind) : null;
   const values = form?.fromSnapshot(row.form_data);
-  if (form && values !== null && values !== undefined) return form.summarize(values, { pickupLocationName });
+  if (form && values !== null && values !== undefined) return form.summarize(values, context);
   return [
     { field: "pickup", label: "Откуда", value: row.from_address ?? "—" },
     { field: "deliveryAddress", label: "Куда", value: row.to_address ?? "—" },
@@ -185,9 +191,9 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
   if (!data) return null;
 
   const extras = snapshotExtras.safeParse(data.form_data ?? {});
-  const { pickupLocation, slot, paymentMethod } = extras.success
+  const { pickupLocation, deliveryLocation, slot, paymentMethod } = extras.success
     ? extras.data
-    : { pickupLocation: null, slot: null, paymentMethod: null };
+    : { pickupLocation: null, deliveryLocation: null, slot: null, paymentMethod: null };
   const option = data.client_options;
 
   return {
@@ -197,11 +203,10 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     clientName: data.clients?.name ?? "—",
     contactName: data.client_contacts?.name ?? "—",
     contactPhone: data.client_contacts?.phone ?? null,
-    summary: summaryOf(
-      data,
-      option?.service_options?.form_kind,
-      pickupLocation ? `${pickupLocation.name}, ${pickupLocation.address}` : null,
-    ),
+    summary: summaryOf(data, option?.service_options?.form_kind, {
+      pickupLocationName: pointName(pickupLocation),
+      deliveryLocationName: pointName(deliveryLocation),
+    }),
     slotLabel: slot?.label ?? "—",
     total: data.price ?? 0,
     paymentMethod: paymentMethod ?? "—",

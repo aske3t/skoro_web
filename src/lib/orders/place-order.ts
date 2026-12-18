@@ -126,7 +126,7 @@ export type PlaceOrderResult =
   | { ok: false; code: OrderErrorCode; fieldErrors?: Record<string, FieldErrorCode>; optionName?: string };
 
 /**
- * Заказ: опция клиента → форма → точка клиента → слот → тариф → `create_option_order`.
+ * Заказ: опция клиента → форма → точки клиента → слот → тариф → `create_option_order`.
  * Сумма из браузера не принимается: цену считает сервер (ADR-0004).
  */
 export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promise<PlaceOrderResult> {
@@ -140,12 +140,16 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
   if (!parsed.success) return { ok: false, code: "validation", fieldErrors: getFormFieldErrors(parsed.error) };
   const values = parsed.data;
 
-  let location: ClientLocation | null = null;
-  const locationId = form.pickupLocationId(values);
-  if (locationId) {
-    location = (await loadClientLocations(db, contact.clientId)).find((l) => l.id === locationId) ?? null;
-    if (!location) return { ok: false, code: "validation", fieldErrors: { pickupLocationId: "invalid" } };
-  }
+  // Точка должна быть этого клиента и нужного типа: в «Откуда» — забор, в «Куда» — пункт приёма (P-56).
+  const pickupId = form.pickupLocationId(values);
+  const deliveryId = form.deliveryLocationId(values);
+  const locations = pickupId || deliveryId ? await loadClientLocations(db, contact.clientId) : [];
+  const location = pickupId ? (locations.find((l) => l.id === pickupId && l.isPickup) ?? null) : null;
+  const dropoff = deliveryId ? (locations.find((l) => l.id === deliveryId && l.isDropoff) ?? null) : null;
+  const pointErrors: Record<string, FieldErrorCode> = {};
+  if (pickupId && !location) pointErrors.pickupLocationId = "invalid";
+  if (deliveryId && !dropoff) pointErrors.deliveryLocationId = "invalid";
+  if (Object.keys(pointErrors).length > 0) return { ok: false, code: "validation", fieldErrors: pointErrors };
 
   const deliveryAt = form.deliveryAt(values);
   const priced = await priceOption(db, option, deliveryAt, input.now, (slotSlug) =>
@@ -153,10 +157,16 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
   );
   if (!priced.ok) return { ok: false, code: priced.code, optionName: option.name };
 
-  const columns = form.orderColumns(values, { pickupAddress: location?.address ?? null });
+  const columns = form.orderColumns(values, {
+    pickupAddress: location?.address ?? null,
+    deliveryAddress: dropoff?.address ?? null,
+  });
+  // В снимок — только то, что нужно карточке: тип точки в заказе не хранится.
+  const pointOf = (point: ClientLocation | null) => point && { id: point.id, name: point.name, address: point.address };
   const formData = {
     ...(form.snapshot(values) as Record<string, Json | undefined>),
-    pickupLocation: location,
+    pickupLocation: pointOf(location),
+    deliveryLocation: pointOf(dropoff),
     slot: { slug: priced.slot.slug, label: priced.slot.label },
     paymentMethod: contact.paymentMethod,
   };
@@ -195,6 +205,7 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
       contactPhone: contact.phone,
       summary: form.summarize(values, {
         pickupLocationName: location ? `${location.name}, ${location.address}` : null,
+        deliveryLocationName: dropoff ? `${dropoff.name}, ${dropoff.address}` : null,
       }),
       slotLabel: priced.slot.label,
       total: priced.quote.total,

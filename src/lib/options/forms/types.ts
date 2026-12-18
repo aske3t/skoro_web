@@ -6,8 +6,8 @@ import type { FormField } from "./constants.ts";
 /** Строка сводки заказа. Экранирует вывод тот, кто её показывает: Telegram или письмо. */
 export type FormSummaryLine = { field: string; label: string; value: string };
 
-/** Данные из БД, которых нет в самой форме. */
-export type FormSummaryContext = { pickupLocationName: string | null };
+/** Данные из БД, которых нет в самой форме: «название, адрес» выбранных точек клиента. */
+export type FormSummaryContext = { pickupLocationName: string | null; deliveryLocationName?: string | null };
 
 /** Общие поля заказа, продублированные в колонки `orders` для списков (ADR-0006 §6). */
 export type OrderColumns = {
@@ -30,9 +30,11 @@ export type FormKind<V> = {
   summarize(values: V, context: FormSummaryContext): FormSummaryLine[];
   /** Время доставки; `null` — как можно скорее. */
   deliveryAt(values: V): Date | null;
-  /** Выбранная точка клиента или `null`. Что точка принадлежит клиенту, проверяет логика заказа. */
+  /** Выбранная точка забора или `null`. Что точка — клиента и нужного типа, проверяет логика заказа. */
   pickupLocationId(values: V): string | null;
-  orderColumns(values: V, context: { pickupAddress: string | null }): OrderColumns;
+  /** Выбранный пункт приёма или `null` (своз, P-56). Проверяет логика заказа. */
+  deliveryLocationId(values: V): string | null;
+  orderColumns(values: V, context: { pickupAddress: string | null; deliveryAddress: string | null }): OrderColumns;
   /** Снимок формы для `orders.form_data`. */
   snapshot(values: V): Json;
   /** Значения из снимка — чтобы пересобрать карточку заказа; `null`, если снимок не читается. */

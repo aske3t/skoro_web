@@ -24,6 +24,7 @@ const TIME_CODES = ["slot_past", "slot_outside_hours", "invalid_time"];
 const FIELD_ORDER = [
   "pickupLocationId",
   "pickupAddress",
+  "deliveryLocationId",
   "deliveryAddress",
   "deliveryAt",
   "recipientName",
@@ -45,17 +46,20 @@ const FIELD_ERROR_TEXT: Record<string, string> = {
   slot_past: "Это время уже прошло: выберите другое.",
   slot_outside_hours: "В это время мы не работаем: выберите другое.",
   invalid_time: "Проверьте дату и время.",
+  same_point: "Забор и доставка в одной точке: выберите другую.",
 };
 
 const REQUIRED_TEXT: Record<string, string> = {
   pickupLocationId: "Выберите, откуда забрать.",
   pickupAddress: "Укажите, откуда забрать.",
+  deliveryLocationId: "Выберите, куда доставить.",
   deliveryAddress: "Укажите, куда доставить.",
   deliveryAt: "Укажите дату и время.",
 };
 
 const INVALID_TEXT: Record<string, string> = {
   pickupLocationId: "Эта точка недоступна: выберите другую.",
+  deliveryLocationId: "Этот пункт недоступен или совпадает с местом забора: выберите другой.",
   recipientPhone: "Проверьте номер: например, +420 777 123 456.",
   photo: "Подходят только фото JPG, PNG или WebP.",
 };
@@ -90,11 +94,23 @@ function formatLocal(value: string): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}, ${match[4]}:${match[5]}` : value;
 }
 
-function initialPickup({ locations, defaults }: OrderFormData): string | null {
+type Point = OrderFormData["locations"][number];
+
+function initialPickup(points: Point[], defaults: OrderFormData["defaults"]): string | null {
   if (defaults.pickupLocationId) return defaults.pickupLocationId;
-  if (locations.length === 0 || defaults.pickupAddress) return OTHER_ADDRESS;
-  if (locations.length === 1) return locations[0].id;
+  if (points.length === 0 || defaults.pickupAddress) return OTHER_ADDRESS;
+  if (points.length === 1) return points[0].id;
   return null; // несколько точек и нет предзаполнения — пусть клиент выберет сам
+}
+
+/**
+ * Пункт приёма (своз, P-56) подставляется, только если он один, а точек забора нет: у клиента,
+ * который и развозит, и свозит, «Куда» каждый раз разное — пусть выберет сам.
+ */
+function initialDelivery(pickups: Point[], dropoffs: Point[]): string | null {
+  if (dropoffs.length === 0) return OTHER_ADDRESS;
+  if (dropoffs.length === 1 && pickups.length === 0) return dropoffs[0].id;
+  return null;
 }
 
 export function CityDeliveryOrder({
@@ -109,9 +125,12 @@ export function CityDeliveryOrder({
   onDone: (result: { number: number | null; total: number }) => void;
 }) {
   const { locations, defaults } = form;
+  const pickups = locations.filter((location) => location.isPickup);
+  const dropoffs = locations.filter((location) => location.isDropoff);
   const formRef = useRef<HTMLFormElement>(null);
   const [step, setStep] = useState<"form" | "summary">("form");
-  const [pickup, setPickup] = useState<string | null>(() => initialPickup(form));
+  const [pickup, setPickup] = useState<string | null>(() => initialPickup(pickups, defaults));
+  const [delivery, setDelivery] = useState<string | null>(() => initialDelivery(pickups, dropoffs));
   const [mode, setMode] = useState<"asap" | "at">("asap");
   const [at, setAt] = useState("");
   const [price, setPrice] = useState<PriceStatus>({ status: "idle" });
@@ -174,7 +193,9 @@ export function CityDeliveryOrder({
     const missing: Record<string, string> = {};
     if (pickup === null) missing.pickupLocationId = "required";
     else if (pickup === OTHER_ADDRESS && !get("pickupAddress")) missing.pickupAddress = "required";
-    if (!get("deliveryAddress")) missing.deliveryAddress = "required";
+    if (delivery === null) missing.deliveryLocationId = "required";
+    else if (delivery === OTHER_ADDRESS && !get("deliveryAddress")) missing.deliveryAddress = "required";
+    else if (delivery !== OTHER_ADDRESS && delivery === pickup) missing.deliveryLocationId = "same_point";
     if (mode === "at" && !at) missing.deliveryAt = "required";
     if (Object.keys(missing).length > 0) {
       setErrors(missing);
@@ -183,10 +204,13 @@ export function CityDeliveryOrder({
     }
     if (price.status !== "ok") return;
 
-    const location = locations.find((l) => l.id === pickup);
+    const pointText = (id: string | null, typed: string) => {
+      const point = locations.find((l) => l.id === id);
+      return point ? `${point.name}, ${point.address}` : typed;
+    };
     const lines: [string, string][] = [
-      [LABEL.pickup, location ? `${location.name}, ${location.address}` : get("pickupAddress")],
-      [LABEL.deliveryAddress, get("deliveryAddress")],
+      [LABEL.pickup, pointText(pickup, get("pickupAddress"))],
+      [LABEL.deliveryAddress, pointText(delivery, get("deliveryAddress"))],
       [LABEL.deliveryTime, mode === "at" ? `${formatLocal(at)} (по Праге)` : LABEL.asap],
     ];
     for (const [name, label] of [
@@ -265,7 +289,8 @@ export function CityDeliveryOrder({
       onSubmit={handleSubmit}
       onChange={(event) => {
         const name = (event.target as { name?: string }).name ?? "";
-        if (name === "pickupLocationId") clearErrors("pickupLocationId", "pickupAddress");
+        if (name === "pickupLocationId") clearErrors("pickupLocationId", "pickupAddress", "deliveryLocationId");
+        else if (name === "deliveryLocationId") clearErrors("deliveryLocationId", "deliveryAddress");
         else if (name === "deliveryMode") clearErrors("deliveryAt");
         else clearErrors(name);
       }}
@@ -276,66 +301,28 @@ export function CityDeliveryOrder({
       <input type="hidden" name="clientOptionId" value={clientOptionId} />
 
       <div hidden={step !== "form"} className="space-y-6">
-        {locations.length > 0 ? (
-          <fieldset aria-describedby={errors.pickupLocationId ? "pickupLocationId-error" : undefined}>
-            <Legend required>{LABEL.pickup}</Legend>
-            <div className="space-y-2">
-              {locations.map((location) => (
-                <Choice
-                  key={location.id}
-                  name="pickupLocationId"
-                  value={location.id}
-                  checked={pickup === location.id}
-                  onChange={() => setPickup(location.id)}
-                  title={location.name}
-                  detail={location.address}
-                />
-              ))}
-              <Choice
-                name="pickupLocationId"
-                value={OTHER_ADDRESS}
-                checked={pickup === OTHER_ADDRESS}
-                onChange={() => setPickup(OTHER_ADDRESS)}
-                title="Другой адрес"
-              />
-            </div>
-            {errors.pickupLocationId && (
-              <ErrorText id="pickupLocationId-error">{errorText("pickupLocationId", errors.pickupLocationId)}</ErrorText>
-            )}
-            {pickup === OTHER_ADDRESS && (
-              <div className="mt-3">
-                <Field label="Адрес забора" htmlFor="pickupAddress" required error={errorOf("pickupAddress")}>
-                  <AddressInput
-                    id="pickupAddress"
-                    name="pickupAddress"
-                    defaultValue={defaults.pickupAddress}
-                    className={inputClass}
-                    invalidProps={invalidProps(errors.pickupAddress, "pickupAddress")}
-                  />
-                </Field>
-              </div>
-            )}
-          </fieldset>
-        ) : (
-          <Field label={LABEL.pickup} htmlFor="pickupAddress" required error={errorOf("pickupAddress")}>
-            <AddressInput
-              id="pickupAddress"
-              name="pickupAddress"
-              defaultValue={defaults.pickupAddress}
-              className={inputClass}
-              invalidProps={invalidProps(errors.pickupAddress, "pickupAddress")}
-            />
-          </Field>
-        )}
+        <PointPicker
+          label={LABEL.pickup}
+          name="pickupLocationId"
+          addressName="pickupAddress"
+          addressLabel="Адрес забора"
+          points={pickups}
+          value={pickup}
+          onChange={setPickup}
+          defaultAddress={defaults.pickupAddress}
+          errors={errors}
+        />
 
-        <Field label={LABEL.deliveryAddress} htmlFor="deliveryAddress" required error={errorOf("deliveryAddress")}>
-          <AddressInput
-            id="deliveryAddress"
-            name="deliveryAddress"
-            className={inputClass}
-            invalidProps={invalidProps(errors.deliveryAddress, "deliveryAddress")}
-          />
-        </Field>
+        <PointPicker
+          label={LABEL.deliveryAddress}
+          name="deliveryLocationId"
+          addressName="deliveryAddress"
+          addressLabel="Адрес доставки"
+          points={dropoffs}
+          value={delivery}
+          onChange={setDelivery}
+          errors={errors}
+        />
 
         <fieldset>
           <Legend>{LABEL.deliveryTime}</Legend>
@@ -457,6 +444,79 @@ export function CityDeliveryOrder({
         </div>
       </div>
     </form>
+  );
+}
+
+/**
+ * Точки клиента радиокнопками и «Другой адрес» с полем ввода; без точек — только поле.
+ * «Откуда» — точки забора, «Куда» — пункты приёма (P-56).
+ */
+function PointPicker({
+  label,
+  name,
+  addressName,
+  addressLabel,
+  points,
+  value,
+  onChange,
+  defaultAddress,
+  errors,
+}: {
+  label: string;
+  name: string;
+  addressName: string;
+  addressLabel: string;
+  points: Point[];
+  value: string | null;
+  onChange: (value: string) => void;
+  defaultAddress?: string;
+  errors: Record<string, string>;
+}) {
+  const addressField = (fieldLabel: string) => (
+    <Field
+      label={fieldLabel}
+      htmlFor={addressName}
+      required
+      error={errors[addressName] ? errorText(addressName, errors[addressName]) : undefined}
+    >
+      <AddressInput
+        id={addressName}
+        name={addressName}
+        defaultValue={defaultAddress}
+        className={inputClass}
+        invalidProps={invalidProps(errors[addressName], addressName)}
+      />
+    </Field>
+  );
+
+  if (points.length === 0) return addressField(label);
+
+  return (
+    <fieldset aria-describedby={errors[name] ? `${name}-error` : undefined}>
+      <Legend required>{label}</Legend>
+      <div className="space-y-2">
+        {points.map((point) => (
+          <Choice
+            key={point.id}
+            name={name}
+            value={point.id}
+            checked={value === point.id}
+            onChange={() => onChange(point.id)}
+            title={point.name}
+            detail={point.address}
+          />
+        ))}
+        <Choice
+          name={name}
+          value={OTHER_ADDRESS}
+          checked={value === OTHER_ADDRESS}
+          onChange={() => onChange(OTHER_ADDRESS)}
+          title="Другой адрес"
+        />
+      </div>
+      {errors[name] && <ErrorText id={`${name}-error`}>{errorText(name, errors[name])}</ErrorText>}
+      {value === OTHER_ADDRESS && <div className="mt-3">{addressField(addressLabel)}</div>}
+    </fieldset>
   );
 }
 
