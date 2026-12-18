@@ -43,13 +43,20 @@ returning id;
 
 ## 3. Точка клиента
 
-Необязательно. Нужна, если клиент забирает отправления из постоянного места или цена зависит от точки.
+Необязательно. Нужна, если клиент забирает отправления из постоянного места, цена зависит от точки или клиент свозит отправления в свой пункт приёма (депо).
 
 ```sql
 -- Необязательно: note — заметка, которую видят только админы.
+-- Без is_pickup / is_dropoff — точка забора («Откуда»). Пункт приёма («Куда»): is_pickup = false, is_dropoff = true.
 insert into public.client_locations (client_id, name, address, contact_name, contact_phone)
 values ('<client_id>', '<название точки>', '<адрес>', '<имя на точке>', '<телефон>')
 returning id;
+```
+
+**Тип точки** (миграция `20261218120000_location_kinds`): хотя бы один флаг должен быть `true`. Своя цена в тарифе и `form_defaults.pickupLocationId` работают только у точек забора.
+
+```sql
+update public.client_locations set is_pickup = false, is_dropoff = true, updated_at = now() where id = '<location_id>';
 ```
 
 ## 4. Подключить «Доставку по городу»
