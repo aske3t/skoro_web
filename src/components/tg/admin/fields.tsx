@@ -43,6 +43,7 @@ export function TextField({
   placeholder,
   maxLength,
   multiline,
+  autoFocus,
 }: {
   name: string;
   label: string;
@@ -56,6 +57,8 @@ export function TextField({
   placeholder?: string;
   maxLength?: number;
   multiline?: boolean;
+  /** Для поля, которое открылось по нажатию: фокус сразу в нём. */
+  autoFocus?: boolean;
 }) {
   const errorId = `${name}-error`;
   const hintId = `${name}-hint`;
@@ -66,6 +69,7 @@ export function TextField({
     onBlur,
     placeholder,
     maxLength,
+    autoFocus,
     autoComplete: "off",
     "aria-invalid": error ? true : undefined,
     "aria-describedby": [error && errorId, hint && hintId].filter(Boolean).join(" ") || undefined,
