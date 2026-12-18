@@ -17,8 +17,15 @@ import { ADDRESS_MAX, EMAIL_MAX } from "@/lib/leads/constants";
 import { formatPhoneInput } from "@/lib/leads/phone-format";
 import { currentWebApp } from "../telegram-web-app";
 import { AdminError, useInitData } from "./AdminShell";
-import { FieldError, Segmented, TextField } from "./fields";
-import { initialState, newContact, newLocation, withoutLocation, type NewClientState } from "./new-client-state";
+import { CheckGroup, FieldError, Segmented, TextField } from "./fields";
+import {
+  initialState,
+  newContact,
+  newLocation,
+  withLocationKind,
+  withoutLocation,
+  type NewClientState,
+} from "./new-client-state";
 import { NewClientSummary } from "./NewClientSummary";
 import { TariffFields } from "./TariffFields";
 import { cardClass, Hint, hintClass, primaryButton, secondaryButton, Section, textButton } from "./ui";
@@ -319,7 +326,10 @@ export function NewClientForm({ slots, lead }: { slots: SlotView[]; lead: LeadDr
       </Section>
 
       <Section title="Точки">
-        <Hint>Откуда забираем. Можно не добавлять: тогда адрес клиент вводит в заказе сам.</Hint>
+        <Hint>
+          Откуда забираем и куда привозим (своз, например в депо). Можно не добавлять: тогда адреса клиент вводит в
+          заказе сам.
+        </Hint>
         <div className="mt-3 space-y-6">
           {locations.map((location, i) => (
             <div key={location.id} className="space-y-4">
@@ -331,6 +341,26 @@ export function NewClientForm({ slots, lead }: { slots: SlotView[]; lead: LeadDr
                 maxLength={LOCATION_NAME_MAX}
                 error={errors[`locations.${i}.name`]}
                 onChange={(name) => setLocation(i, { name })}
+              />
+              <CheckGroup
+                name={`locations.${i}.kind`}
+                label="Что здесь"
+                error={errors[`locations.${i}.kind`]}
+                errorText="Отметьте хотя бы одно."
+                options={[
+                  {
+                    label: "Забираем отсюда — «Откуда»",
+                    checked: location.isPickup,
+                    onChange: (isPickup) =>
+                      update((f) => withLocationKind(f, location.id, { isPickup }), `locations.${i}.kind`, "option"),
+                  },
+                  {
+                    label: "Привозим сюда — «Куда», пункт приёма",
+                    checked: location.isDropoff,
+                    onChange: (isDropoff) =>
+                      update((f) => withLocationKind(f, location.id, { isDropoff }), `locations.${i}.kind`),
+                  },
+                ]}
               />
               <TextField
                 name={`locations.${i}.address`}

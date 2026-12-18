@@ -104,6 +104,44 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
   );
 }
 
+/** Несколько независимых галочек под одним заголовком. `name` — путь поля для ошибок сервера. */
+export function CheckGroup({
+  name,
+  label,
+  options,
+  error,
+  errorText,
+}: {
+  name: string;
+  label: string;
+  options: readonly { label: string; checked: boolean; onChange: (checked: boolean) => void }[];
+  error?: ClientFieldErrorCode;
+  errorText: string;
+}) {
+  const errorId = `${name}-error`;
+  return (
+    <fieldset aria-describedby={error ? errorId : undefined}>
+      <legend className="mb-1 text-sm">{label}</legend>
+      <div className={`divide-y divide-[var(--tg-theme-section-separator-color,rgba(127,127,127,0.25))] px-4 ${cardClass}`}>
+        {options.map((option) => (
+          <label key={option.label} className="flex cursor-pointer items-center gap-3 py-3 text-[15px]">
+            <input
+              type="checkbox"
+              name={name}
+              checked={option.checked}
+              onChange={(e) => option.onChange(e.target.checked)}
+              aria-invalid={error ? true : undefined}
+              className={`h-5 w-5 shrink-0 accent-[var(--tg-theme-button-color,#2481cc)] ${focusClass}`}
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+      {error && <FieldError id={errorId}>{errorText}</FieldError>}
+    </fieldset>
+  );
+}
+
 /** Выбор одного из двух значений. */
 export function Segmented<T extends string>({
   name,

@@ -27,6 +27,9 @@ export type LocationView = {
   contactPhone: string | null;
   note: string | null;
   active: boolean;
+  /** Забор («Откуда») и/или пункт приёма («Куда», своз; P-56). */
+  isPickup: boolean;
+  isDropoff: boolean;
 };
 
 export type TariffLine = {

@@ -6,7 +6,10 @@ import { cardClass, Hint, textButton } from "./ui";
 
 type Option = NewClientState["option"];
 
-/** Тариф и точка забора по умолчанию. Цены — как введены, разбирает их сервер (`parseOption`). */
+/**
+ * Тариф и точка забора по умолчанию. Цены — как введены, разбирает их сервер (`parseOption`).
+ * Свои цены и «по умолчанию» — только у точек забора: цена считается по месту забора (P-56).
+ */
 export function TariffFields({
   option,
   slots,
@@ -21,6 +24,11 @@ export function TariffFields({
   /** `touched` — путь поля, ошибку которого пора убрать. */
   onChange: (change: Partial<Option>, touched: string) => void;
 }) {
+  // Номер в подписи — как в разделе «Точки», где видны и пункты приёма.
+  const pickups = locations
+    .map((location, i) => ({ location, title: locationTitle(location, i) }))
+    .filter(({ location }) => location.isPickup);
+
   return (
     <div className="space-y-4">
       <Segmented
@@ -73,11 +81,11 @@ export function TariffFields({
               />
             );
           })}
-          {locations.map((location, i) => (
+          {pickups.map(({ location, title }) => (
             <LocationPrices
               key={location.id}
               location={location}
-              title={locationTitle(location, i)}
+              title={title}
               slots={slots}
               prices={option.locationPrices[location.id] ?? {}}
               errors={errors}
@@ -89,7 +97,7 @@ export function TariffFields({
         </>
       )}
 
-      {locations.length > 0 && (
+      {pickups.length > 0 && (
         <div>
           <label htmlFor="option.pickupLocationId" className="mb-1 block text-sm">
             Откуда забирать по умолчанию
@@ -102,9 +110,9 @@ export function TariffFields({
             className={inputClass}
           >
             <option value="">Клиент выбирает сам</option>
-            {locations.map((location, i) => (
+            {pickups.map(({ location, title }) => (
               <option key={location.id} value={location.id}>
-                {locationTitle(location, i)}
+                {title}
               </option>
             ))}
           </select>

@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { loadClient } from "@/lib/clients/actions";
 import type { ClientCardData, OptionView, TariffLine } from "@/lib/clients/view";
 import { AdminError, useAdminData } from "./AdminShell";
-import { CLIENT_STATUS_LABEL, CONTACT_STATUS_LABEL, PAYMENT_LABEL, TYPE_LABEL } from "./labels";
+import { CLIENT_STATUS_LABEL, CONTACT_STATUS_LABEL, locationKindLabel, PAYMENT_LABEL, TYPE_LABEL } from "./labels";
 import { cardClass, focusClass, Hint, hintClass, linkClass, Section, StatusMark } from "./ui";
 
 /** Карточка клиента. Пока только просмотр: правка — шаг 4 (docs/tasks/client-admin.md). */
@@ -55,10 +55,11 @@ function Card({ client }: { client: ClientCardData }) {
       </Section>
 
       <Section title="Точки">
-        <Items empty="Точек нет: адрес забора клиент вводит сам.">
+        <Items empty="Точек нет: адреса клиент вводит в заказе сам.">
           {client.locations.map((location) => (
             <li key={location.id} className={`px-4 py-3 ${cardClass}`}>
               <Title name={location.name} mark={!location.active && "Отключена"} />
+              <p className={`text-sm ${hintClass}`}>{locationKindLabel(location)}</p>
               <p className="break-words text-[15px]">{location.address}</p>
               {location.note && <p className="mt-1 whitespace-pre-line break-words text-[15px]">📝 {location.note}</p>}
               {(location.contactName || location.contactPhone) && (

@@ -30,7 +30,7 @@ export async function loadClientCard(db: AdminClient, clientId: string): Promise
       .select(
         "id, name, type, ico, email, phone, default_payment_method, status, " +
           "client_contacts(id, name, phone, email, status, telegram_user_id), " +
-          "client_locations(id, name, address, contact_name, contact_phone, note, active), " +
+          "client_locations(id, name, address, contact_name, contact_phone, note, active, is_pickup, is_dropoff), " +
           "client_options(id, custom_name, active, tariff_kind, tariff_params, form_defaults, service_options(name))",
       )
       .eq("id", clientId)
@@ -67,6 +67,8 @@ export async function loadClientCard(db: AdminClient, clientId: string): Promise
       contactPhone: location.contact_phone,
       note: location.note,
       active: location.active,
+      isPickup: location.is_pickup,
+      isDropoff: location.is_dropoff,
     })),
     options: row.client_options.map((option) => ({
       id: option.id,
@@ -103,6 +105,8 @@ type ClientRow = {
     contact_phone: string | null;
     note: string | null;
     active: boolean;
+    is_pickup: boolean;
+    is_dropoff: boolean;
   }[];
   client_options: {
     id: string;

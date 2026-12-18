@@ -1,6 +1,6 @@
 import type { NewClient } from "@/lib/clients/create";
 import type { SlotView } from "@/lib/clients/view";
-import { PAYMENT_LABEL, TYPE_LABEL } from "./labels";
+import { locationKindLabel, PAYMENT_LABEL, TYPE_LABEL } from "./labels";
 import { cardClass, Hint, hintClass, Section } from "./ui";
 
 type Row = [label: string, value: string | null | undefined];
@@ -40,13 +40,14 @@ export function NewClientSummary({ client: data, slots }: { client: NewClient; s
         </div>
       </Section>
       <Section title="Точки">
-        {locations.length === 0 && <Hint>Точек нет: адрес клиент вводит в заказе сам.</Hint>}
+        {locations.length === 0 && <Hint>Точек нет: адреса клиент вводит в заказе сам.</Hint>}
         <div className="space-y-2">
           {locations.map((location) => (
             <Rows
               key={location.id}
               rows={[
                 ["Название", location.name],
+                ["Тип", locationKindLabel(location)],
                 ["Адрес", location.address],
                 ["Кто на месте", location.contactName],
                 ["Телефон на месте", location.contactPhone],
@@ -69,9 +70,11 @@ function tariffRows({ option, locations }: NewClient, slots: SlotView[]): Row[] 
   const price = (value: number | undefined) => (value === undefined ? null : `${value} Kč`);
   return [
     ...slots.map((slot): Row => [slot.label, price(params.default[slot.slug])]),
-    ...locations.flatMap((location) =>
-      slots.map((slot): Row => [`${location.name}: ${slot.label}`, price(params.byLocation?.[location.id]?.[slot.slug])]),
-    ),
+    ...locations
+      .filter((location) => location.isPickup)
+      .flatMap((location) =>
+        slots.map((slot): Row => [`${location.name}: ${slot.label}`, price(params.byLocation?.[location.id]?.[slot.slug])]),
+      ),
   ];
 }
 

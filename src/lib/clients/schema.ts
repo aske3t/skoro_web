@@ -59,14 +59,27 @@ export const contactSchema = z.object({
   email: optionalEmail,
 });
 
-/** Адрес — обычный текст, без подсказок Google и координат (решение владельца, P-54). */
-export const locationSchema = z.object({
+/**
+ * Адрес — обычный текст, без подсказок Google и координат (решение владельца, P-54).
+ * Тип (P-56): точка забора («Откуда»), пункт приёма («Куда», своз) или то и другое. Без типа
+ * в запросе — точка забора, как было до P-56.
+ */
+const locationFields = z.object({
   name: requiredText(LOCATION_NAME_MAX),
   address: requiredText(ADDRESS_MAX),
   contactName: optionalText(CONTACT_NAME_MAX),
   contactPhone: optionalPhone,
   note: optionalText(LOCATION_NOTE_MAX),
+  isPickup: z.boolean({ error: "invalid" }).default(true),
+  isDropoff: z.boolean({ error: "invalid" }).default(false),
 });
+
+/** Хотя бы один тип, как `client_locations_kind_check` в БД. Ошибка — у поля `kind`. */
+function requireKind(location: { isPickup: boolean; isDropoff: boolean }, ctx: z.RefinementCtx) {
+  if (!location.isPickup && !location.isDropoff) ctx.addIssue({ code: "custom", message: "required", path: ["kind"] });
+}
+
+export const locationSchema = locationFields.superRefine(requireKind);
 
 /** Новый клиент без опции: её проверке нужны слоты из БД (option.ts). `id` выдаёт форма. */
 export const newClientSchema = z.object({
@@ -74,7 +87,7 @@ export const newClientSchema = z.object({
   leadId: z.uuid({ error: "invalid" }).nullish().transform((id) => id ?? null),
   client: clientSchema,
   contacts: z.array(contactSchema, { error: "required" }).min(1, "required"),
-  locations: z.array(locationSchema.extend({ id: z.uuid({ error: "invalid" }) })),
+  locations: z.array(locationFields.extend({ id: z.uuid({ error: "invalid" }) }).superRefine(requireKind)),
 });
 
 export type ClientData = z.output<typeof clientSchema>;

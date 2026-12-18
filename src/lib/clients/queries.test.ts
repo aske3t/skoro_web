@@ -22,7 +22,17 @@ const ROW = {
     { id: "c2", name: "Борис", phone: null, email: null, status: "blocked", telegram_user_id: null },
   ],
   client_locations: [
-    { id: SHOP, name: "Магазин", address: "Адрес 1", contact_name: null, contact_phone: null, note: "Вход со двора", active: false },
+    {
+      id: SHOP,
+      name: "Магазин",
+      address: "Адрес 1",
+      contact_name: null,
+      contact_phone: null,
+      note: "Вход со двора",
+      active: false,
+      is_pickup: false,
+      is_dropoff: true,
+    },
   ],
   client_options: [
     {
@@ -53,7 +63,13 @@ describe("loadClientCard", () => {
 
     expect(hasCall(queries[0], "eq", "id", CLIENT_ID)).toBe(true);
     expect(card?.contacts.map((c) => [c.name, c.telegramLinked])).toEqual([["Анна", true], ["Борис", false]]);
-    expect(card?.locations[0]).toMatchObject({ name: "Магазин", note: "Вход со двора", active: false });
+    expect(card?.locations[0]).toMatchObject({
+      name: "Магазин",
+      note: "Вход со двора",
+      active: false,
+      isPickup: false,
+      isDropoff: true,
+    });
     expect(card?.options[0]).toEqual({
       id: "o1",
       name: "Доставка по городу",

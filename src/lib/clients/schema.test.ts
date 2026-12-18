@@ -80,7 +80,22 @@ describe("locationSchema", () => {
       contactName: null,
       contactPhone: null,
       note: null,
+      isPickup: true,
+      isDropoff: false,
     });
+  });
+
+  it("treats a point without a kind as a pickup point, as before drop-off points", () => {
+    expect(locationSchema.parse(location())).toMatchObject({ isPickup: true, isDropoff: false });
+    expect(locationSchema.parse(location({ isPickup: false, isDropoff: true }))).toMatchObject({
+      isPickup: false,
+      isDropoff: true,
+    });
+  });
+
+  it("requires at least one kind and takes only booleans", () => {
+    expect(errorsOf(locationSchema, location({ isPickup: false, isDropoff: false }))).toEqual({ kind: "required" });
+    expect(errorsOf(locationSchema, location({ isDropoff: "yes" }))).toEqual({ isDropoff: "invalid" });
   });
 
   it("keeps the note with its line breaks and limits it", () => {

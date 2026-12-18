@@ -17,8 +17,11 @@ const asRecord = (value: unknown): Record<string, unknown> =>
  */
 export function parseNewClient(raw: unknown, slotSlugs: readonly string[]): ParsedNewClient {
   const input = asRecord(raw);
+  // Своя цена и «Откуда по умолчанию» — только у точек забора: пункт приёма в «Откуда» не выбрать (P-56).
   const locationIds = (Array.isArray(input.locations) ? input.locations : [])
-    .map((location) => asRecord(location).id)
+    .map(asRecord)
+    .filter((location) => location.isPickup !== false)
+    .map((location) => location.id)
     .filter((id): id is string => typeof id === "string");
 
   const main = newClientSchema.safeParse(raw);
@@ -33,7 +36,7 @@ export function parseNewClient(raw: unknown, slotSlugs: readonly string[]): Pars
   };
 }
 
-/** Аргумент `public.admin_create_client`: ключи — как колонки таблиц (см. миграцию lead_stages_location_note). */
+/** Аргумент `public.admin_create_client`: ключи — как колонки таблиц (см. миграцию location_kinds). */
 export function buildCreatePayload(
   { id, leadId, client, contacts, locations, option }: NewClient,
   admin: { telegramId: number; name: string },
@@ -56,6 +59,8 @@ export function buildCreatePayload(
       contact_name: location.contactName,
       contact_phone: location.contactPhone,
       note: location.note,
+      is_pickup: location.isPickup,
+      is_dropoff: location.isDropoff,
     })),
     option: {
       slug: DEFAULT_OPTION_SLUG,
