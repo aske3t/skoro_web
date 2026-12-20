@@ -25,6 +25,9 @@ export type ClientAdminErrorCode =
   | "lead_already_linked"
   | "lead_not_question"
   | "tariff_invalid"
+  | "invite_unavailable" // контакт подключён или заблокирован, клиент не активен
+  | "invite_no_chat" // бот не может написать админу в личку
+  | "invite_not_configured" // нет TELEGRAM_CLIENT_BOT_USERNAME
   | "server_error";
 
 export type ClientFieldErrorCode = "required" | "invalid" | "too_long";

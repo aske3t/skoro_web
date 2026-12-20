@@ -8,6 +8,7 @@ import { isLeadNoteField, isManualStage, LEAD_NOTE_MAX, type LeadNoteField, type
 import { announceNewClient, refreshLead } from "./announce.ts";
 import type { ClientFieldErrorCode, ClientFieldErrors } from "./constants.ts";
 import { buildCreatePayload, createErrorCode, parseNewClient, type NewClient } from "./create.ts";
+import { sendContactInvite } from "./invite.ts";
 import { listClients, loadClientCard, loadLeadStart, loadSlots, toLeadView } from "./queries.ts";
 import { isUuid, parseLeadStart } from "./start-param.ts";
 import type { ClientCardData, ClientListItem, LeadDraft, LeadView, SlotView } from "./view.ts";
@@ -41,6 +42,25 @@ export async function loadClient(initData: string, clientId: string): Promise<Cl
   return withAdmin<Exclude<ClientCardState, AdminError>>(initData, "load client", async (db) => {
     const client = isUuid(clientId) ? await loadClientCard(db, clientId) : null;
     return client ? { status: "ok", client } : { status: "error", code: "not_found" };
+  });
+}
+
+export type InviteContactState = { status: "ok"; expiresAt: string } | AdminError;
+
+const INVITE_ERROR = {
+  not_configured: "invite_not_configured",
+  unavailable: "invite_unavailable",
+  no_chat: "invite_no_chat",
+} as const;
+
+/** «Пригласить» в карточке: ссылка приходит админу в личку служебного бота, как у `/invite`. */
+export async function inviteContact(initData: string, contactId: string): Promise<InviteContactState> {
+  return withAdmin<Exclude<InviteContactState, AdminError>>(initData, "invite contact", async (db, admin) => {
+    if (!isUuid(contactId)) return { status: "error", code: "not_found" };
+    const result = await sendContactInvite(db, admin.telegramId, contactId, new Date());
+    return result.status === "sent"
+      ? { status: "ok", expiresAt: result.expiresAt }
+      : { status: "error", code: INVITE_ERROR[result.status] };
   });
 }
 

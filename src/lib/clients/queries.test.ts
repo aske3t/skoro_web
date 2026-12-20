@@ -18,8 +18,8 @@ const ROW = {
   default_payment_method: "invoice",
   status: "active",
   client_contacts: [
-    { id: "c1", name: "Анна", phone: null, email: "a@example.com", status: "active", telegram_user_id: 555000111 },
-    { id: "c2", name: "Борис", phone: null, email: null, status: "blocked", telegram_user_id: null },
+    { id: "c1", name: "Анна", phone: null, email: "a@example.com", status: "active", telegram_user_id: 555000111, invite_expires_at: null },
+    { id: "c2", name: "Борис", phone: null, email: null, status: "blocked", telegram_user_id: null, invite_expires_at: null },
   ],
   client_locations: [
     {
@@ -95,6 +95,24 @@ describe("loadClientCard", () => {
     });
   });
 
+  it("shows only an unexpired invite of a contact without Telegram", async () => {
+    const NOW = new Date("2026-12-20T12:00:00Z");
+    const contact = (telegram_user_id: number | null, invite_expires_at: string | null) => ({
+      id: "c", name: "В", phone: null, email: null, status: "active", telegram_user_id, invite_expires_at,
+    });
+    const row = {
+      ...ROW,
+      client_contacts: [
+        contact(null, "2026-12-27T12:00:00.000Z"),
+        contact(null, "2026-12-20T12:00:00.000Z"),
+        contact(555000111, "2026-12-27T12:00:00.000Z"),
+      ],
+    };
+    const { db } = fakeSupabase([ok(row), ok(SLOTS)]);
+    const card = await loadClientCard(db, CLIENT_ID, NOW);
+    expect(card?.contacts.map((c) => c.inviteExpiresAt)).toEqual(["2026-12-27T12:00:00.000Z", null, null]);
+  });
+
   it("keeps the Telegram id on the server and never asks for the invite hash", async () => {
     const { db, queries } = fakeSupabase([ok(ROW), ok(SLOTS)]);
     const json = JSON.stringify(await loadClientCard(db, CLIENT_ID));
@@ -102,7 +120,7 @@ describe("loadClientCard", () => {
     expect(json).not.toContain("telegram_user_id");
 
     const columns = String(argsOf(queries[0], "select")?.[0]);
-    expect(columns).not.toContain("invite");
+    expect(columns).not.toContain("invite_token_hash");
     expect(columns).not.toContain("*");
   });
 

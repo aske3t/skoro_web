@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("../supabase/admin.ts", () => ({ createAdminClient: vi.fn() }));
 vi.mock("./announce.ts", () => ({ announceNewClient: vi.fn(), refreshLead: vi.fn() }));
 vi.mock("../leads/ares.ts", () => ({ lookupIco: vi.fn() }));
+vi.mock("./invite.ts", () => ({ sendContactInvite: vi.fn() }));
 // Вне запроса Next `after` недоступен: в тесте работа «после ответа» выполняется сразу.
 vi.mock("next/server", () => ({ after: (work: () => unknown) => work() }));
 
@@ -14,6 +15,7 @@ import type { LeadNoteField, ManualStage } from "../leads/stages";
 import { createAdminClient } from "../supabase/admin";
 import * as actions from "./actions";
 import { announceNewClient, refreshLead } from "./announce";
+import { sendContactInvite } from "./invite";
 
 const SERVICE_TOKEN = "654321:service-test-token";
 const CLIENT_TOKEN = "123456:client-test-token";
@@ -49,6 +51,7 @@ beforeEach(() => {
   vi.mocked(announceNewClient).mockReset();
   vi.mocked(refreshLead).mockReset();
   vi.mocked(lookupIco).mockReset();
+  vi.mocked(sendContactInvite).mockReset();
   vi.stubEnv("TELEGRAM_BOT_TOKEN", SERVICE_TOKEN);
   vi.stubEnv("TELEGRAM_CLIENT_BOT_TOKEN", CLIENT_TOKEN);
   vi.stubEnv("TELEGRAM_ADMIN_IDS", "100");
@@ -84,6 +87,7 @@ describe("access to every admin action", () => {
       // Посторонний не может и заставить сервер ходить в ARES или писать в чаты.
       expect(lookupIco).not.toHaveBeenCalled();
       expect(announceNewClient).not.toHaveBeenCalled();
+      expect(sendContactInvite).not.toHaveBeenCalled();
     },
   );
 });
@@ -102,6 +106,40 @@ describe("openAdmin", () => {
     const queries = useDb([]);
     expect(await actions.openAdmin(withLead(`lead_${LEAD_ID.toUpperCase()}`))).toEqual({ status: "ok", to: "lead", leadId: LEAD_ID });
     expect(queries).toEqual([]);
+  });
+});
+
+describe("inviteContact", () => {
+  const CONTACT_ID = "33333333-3333-4333-8333-333333333333";
+
+  it("sends the invite to the admin who pressed the button", async () => {
+    useDb([]);
+    vi.mocked(sendContactInvite).mockResolvedValue({ status: "sent", expiresAt: "2026-12-27T12:00:00.000Z" });
+    expect(await actions.inviteContact(initData(), CONTACT_ID)).toEqual({ status: "ok", expiresAt: "2026-12-27T12:00:00.000Z" });
+    expect(vi.mocked(sendContactInvite).mock.calls[0].slice(1, 3)).toEqual([ADMIN.id, CONTACT_ID]);
+  });
+
+  it.each([
+    ["not_configured", "invite_not_configured"],
+    ["unavailable", "invite_unavailable"],
+    ["no_chat", "invite_no_chat"],
+  ] as const)("maps %s to %s", async (status, code) => {
+    useDb([]);
+    vi.mocked(sendContactInvite).mockResolvedValue({ status });
+    expect(await actions.inviteContact(initData(), CONTACT_ID)).toEqual({ status: "error", code });
+  });
+
+  it("answers not_found to a bad id without sending anything", async () => {
+    useDb([]);
+    expect(await actions.inviteContact(initData(), "1 or 1=1")).toEqual({ status: "error", code: "not_found" });
+    expect(sendContactInvite).not.toHaveBeenCalled();
+  });
+
+  it("answers server_error when sending fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    useDb([]);
+    vi.mocked(sendContactInvite).mockRejectedValue(new Error("invite message failed"));
+    expect(await actions.inviteContact(initData(), CONTACT_ID)).toEqual({ status: "error", code: "server_error" });
   });
 });
 

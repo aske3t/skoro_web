@@ -1,7 +1,7 @@
 import { InlineKeyboard, type Bot } from "grammy";
 import { answerCallback } from "./callback-answer.ts";
 import type { CreateInviteResult, InviteContact, UnlinkResult } from "./contacts.ts";
-import { buildInviteLink } from "./invite.ts";
+import { buildInviteLink, formatInviteMessage } from "./invite.ts";
 import { buildInviteCallback, parseInviteCallback } from "./invite-callback.ts";
 import { isAdminFromEnv } from "./permissions.ts";
 import { telegramErrorText } from "./telegram-errors.ts";
@@ -26,8 +26,6 @@ const TEXT = {
   linkReady: "Ссылка готова.",
   unlinked: "Контакт отвязан.",
   notLinked: "Контакт уже не привязан.",
-  link: (contact: string, client: string, link: string) =>
-    `Приглашение для: ${contact} (${client})\nДействует 7 дней, срабатывает один раз. Новая ссылка отменяет прежнюю.\n\n${link}`,
 } as const;
 
 function contactsKeyboard(contacts: InviteContact[]): InlineKeyboard {
@@ -84,7 +82,7 @@ export function registerInviteHandlers(bot: Bot, deps: InviteDeps): void {
 
       await answer(ctx, TEXT.linkReady);
       // Без parse_mode: имена клиентов — данные, разметка им не нужна.
-      await ctx.reply(TEXT.link(invite.contactName, invite.clientName, buildInviteLink(username, invite.token)), {
+      await ctx.reply(formatInviteMessage(invite.contactName, invite.clientName, buildInviteLink(username, invite.token)), {
         link_preview_options: { is_disabled: true },
       });
       return;

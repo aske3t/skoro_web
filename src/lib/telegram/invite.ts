@@ -19,6 +19,11 @@ export function buildInviteLink(botUsername: string, token: string): string {
   return `https://t.me/${botUsername}?start=${START_PREFIX}${token}`;
 }
 
+/** Сообщение админу со ссылкой — одно для `/invite` и карточки клиента в админке. Без разметки: имена — данные. */
+export function formatInviteMessage(contactName: string, clientName: string, link: string): string {
+  return `Приглашение для: ${contactName} (${clientName})\nДействует 7 дней, срабатывает один раз. Новая ссылка отменяет прежнюю.\n\n${link}`;
+}
+
 /** Токен из параметра `/start`; `null`, если это не приглашение. */
 export function parseInviteStart(payload: string | undefined | null): string | null {
   return START_RE.exec(payload ?? "")?.[1] ?? null;

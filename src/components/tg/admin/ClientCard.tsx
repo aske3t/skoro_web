@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { loadClient } from "@/lib/clients/actions";
-import type { ClientCardData, OptionView, TariffLine } from "@/lib/clients/view";
-import { AdminError, useAdminData } from "./AdminShell";
+import { useState, useTransition, type ReactNode } from "react";
+import { inviteContact, loadClient } from "@/lib/clients/actions";
+import type { ClientAdminErrorCode } from "@/lib/clients/constants";
+import type { ClientCardData, ContactView, OptionView, TariffLine } from "@/lib/clients/view";
+import { AdminError, useAdminData, useInitData } from "./AdminShell";
 import { CLIENT_STATUS_LABEL, CONTACT_STATUS_LABEL, locationKindLabel, PAYMENT_LABEL, TYPE_LABEL } from "./labels";
-import { cardClass, focusClass, Hint, hintClass, linkClass, Section, StatusMark } from "./ui";
+import { cardClass, focusClass, Hint, hintClass, linkClass, Section, StatusMark, textButton } from "./ui";
 
-/** Карточка клиента. Пока только просмотр: правка — шаг 4 (docs/tasks/client-admin.md). */
+const dateFormat = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Prague", dateStyle: "short", timeStyle: "short" });
+
+/** Карточка клиента: просмотр и приглашение контакта. Правка — шаг 4 (docs/tasks/client-admin.md). */
 export function ClientCard({ clientId }: { clientId: string }) {
   const state = useAdminData(loadClient, clientId);
   return (
@@ -48,7 +51,7 @@ function Card({ client }: { client: ClientCardData }) {
               <Title name={contact.name} mark={contact.status !== "active" && (CONTACT_STATUS_LABEL[contact.status] ?? contact.status)} />
               {contact.phone && <p className="text-[15px]"><Phone value={contact.phone} /></p>}
               <p className="break-words text-[15px]">{contact.email ?? <span className={hintClass}>Нет email: письма о статусах не придут</span>}</p>
-              <p className={`mt-1 text-sm ${hintClass}`}>{contact.telegramLinked ? "Telegram подключён" : "Telegram не подключён"}</p>
+              <Telegram contact={contact} clientActive={client.status === "active"} />
             </li>
           ))}
         </Items>
@@ -82,6 +85,53 @@ function Card({ client }: { client: ClientCardData }) {
         </Items>
       </Section>
     </>
+  );
+}
+
+/**
+ * Подключён ли Telegram и «Пригласить» (ADR-0007 §4): ссылка приходит админу в личку служебного бота,
+ * как у `/invite`, и пересылается клиенту оттуда. В браузер ссылка не попадает.
+ */
+function Telegram({ contact, clientActive }: { contact: ContactView; clientActive: boolean }) {
+  const initData = useInitData();
+  const [expiresAt, setExpiresAt] = useState(contact.inviteExpiresAt);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<ClientAdminErrorCode | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  if (contact.telegramLinked) return <p className={`mt-1 text-sm ${hintClass}`}>Telegram подключён</p>;
+
+  function invite() {
+    startTransition(async () => {
+      setError(null);
+      setSent(false);
+      const result = await inviteContact(initData, contact.id).catch(() => null);
+      if (result?.status === "ok") {
+        setExpiresAt(result.expiresAt);
+        setSent(true);
+      } else {
+        setError(result?.code ?? "server_error");
+      }
+    });
+  }
+
+  return (
+    <div className="mt-1">
+      <p className={`text-sm ${hintClass}`}>
+        Telegram не подключён{expiresAt && ` · приглашение до ${dateFormat.format(new Date(expiresAt))}`}
+      </p>
+      {clientActive && contact.status === "active" && (
+        <button type="button" disabled={pending} onClick={invite} className={textButton}>
+          {pending ? "Отправляем…" : expiresAt ? "✉️ Новая ссылка" : "✉️ Пригласить"}
+        </button>
+      )}
+      {sent && (
+        <p role="status" className={`text-sm ${hintClass}`}>
+          Ссылка отправлена вам в чат с ботом: перешлите её клиенту.
+        </p>
+      )}
+      {error && <AdminError code={error} />}
+    </div>
   );
 }
 

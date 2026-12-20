@@ -17,6 +17,8 @@ export type ContactView = {
   status: string;
   /** Только факт: сам Telegram id и хэш приглашения в браузер не отдаются. */
   telegramLinked: boolean;
+  /** До какого времени действует выданное приглашение; `null` — нет, истекло или Telegram подключён. */
+  inviteExpiresAt: string | null;
 };
 
 export type LocationView = {

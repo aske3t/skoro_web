@@ -23,13 +23,19 @@ function pickupOf(defaults: unknown, locations: readonly { id: string; name: str
   return typeof pickupAddress === "string" ? pickupAddress : null;
 }
 
-export async function loadClientCard(db: AdminClient, clientId: string): Promise<ClientCardData | null> {
+/** Срок приглашения для карточки — только у неподключённого контакта и пока оно не истекло. */
+function activeInvite(telegramUserId: number | null, expiresAt: string | null, now: Date): string | null {
+  if (telegramUserId !== null || expiresAt === null) return null;
+  return new Date(expiresAt).getTime() > now.getTime() ? expiresAt : null;
+}
+
+export async function loadClientCard(db: AdminClient, clientId: string, now = new Date()): Promise<ClientCardData | null> {
   const [client, slots] = await Promise.all([
     db
       .from("clients")
       .select(
         "id, name, type, ico, email, phone, default_payment_method, status, " +
-          "client_contacts(id, name, phone, email, status, telegram_user_id), " +
+          "client_contacts(id, name, phone, email, status, telegram_user_id, invite_expires_at), " +
           "client_locations(id, name, address, contact_name, contact_phone, note, active, is_pickup, is_dropoff), " +
           "client_options(id, custom_name, active, tariff_kind, tariff_params, form_defaults, service_options(name))",
       )
@@ -55,9 +61,10 @@ export async function loadClientCard(db: AdminClient, clientId: string): Promise
     phone: row.phone,
     paymentMethod: row.default_payment_method,
     status: row.status,
-    contacts: row.client_contacts.map(({ telegram_user_id, ...contact }) => ({
+    contacts: row.client_contacts.map(({ telegram_user_id, invite_expires_at, ...contact }) => ({
       ...contact,
       telegramLinked: telegram_user_id !== null,
+      inviteExpiresAt: activeInvite(telegram_user_id, invite_expires_at, now),
     })),
     locations: row.client_locations.map((location) => ({
       id: location.id,
@@ -96,6 +103,7 @@ type ClientRow = {
     email: string | null;
     status: string;
     telegram_user_id: number | null;
+    invite_expires_at: string | null;
   }[];
   client_locations: {
     id: string;
