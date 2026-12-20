@@ -1,26 +1,53 @@
+import { splitExtras, type TariffExtras } from "./extras.ts";
 import { flat } from "./flat.ts";
 import { slotTable } from "./slot-table.ts";
 import type { TariffContext, TariffKind, TariffRefs, TariffRequest, TariffResult } from "./types.ts";
 
+export type { TariffExtras } from "./extras.ts";
 export type { TariffContext, TariffRefs, TariffRequest, TariffResult, TariffSlot } from "./types.ts";
 
 type Runner = {
   quote: (rawParams: unknown, request: TariffRequest, context: TariffContext) => TariffResult;
   valid: (rawParams: unknown, refs: TariffRefs) => boolean;
+  extras: (rawParams: unknown) => TariffExtras | null;
 };
 
+const INVALID = { ok: false, code: "tariff_invalid" } as const;
+
 function runner<P>(tariff: TariffKind<P>): Runner {
+  const parse = (rawParams: unknown) => {
+    const split = splitExtras(rawParams);
+    const parsed = split && tariff.schema.safeParse(split.params);
+    return split && parsed?.success ? { params: parsed.data, extras: split.extras } : null;
+  };
+
   return {
     quote(rawParams, request, context) {
-      const parsed = tariff.schema.safeParse(rawParams);
-      if (!parsed.success) return { ok: false, code: "tariff_invalid" };
+      const parsed = parse(rawParams);
+      if (!parsed) return INVALID;
 
-      const quote = tariff.quote(parsed.data, request, context);
-      return quote ? { ok: true, quote } : { ok: false, code: "tariff_invalid" };
+      const quote = tariff.quote(parsed.params, request, context);
+      if (!quote) return INVALID;
+      if (!request.buyout) return { ok: true, quote };
+
+      // Выкуп без комиссии в тарифе: форма его не показывает, значит, запрос подделан или тариф изменился.
+      const { buyout } = parsed.extras;
+      if (!buyout) return INVALID;
+      return {
+        ok: true,
+        quote: {
+          ...quote,
+          total: quote.total + buyout.fee,
+          breakdown: [...quote.breakdown, { label: "Выкуп", amount: buyout.fee, kind: "buyout_fee" }],
+        },
+      };
     },
     valid(rawParams, refs) {
-      const parsed = tariff.schema.safeParse(rawParams);
-      return parsed.success && (tariff.refsValid?.(parsed.data, refs) ?? true);
+      const parsed = parse(rawParams);
+      return parsed !== null && (tariff.refsValid?.(parsed.params, refs) ?? true);
+    },
+    extras(rawParams) {
+      return parse(rawParams)?.extras ?? null;
     },
   };
 }
@@ -41,7 +68,7 @@ export function quoteTariff(
   request: TariffRequest,
   context: TariffContext,
 ): TariffResult {
-  return TARIFFS.get(kind)?.quote(rawParams, request, context) ?? { ok: false, code: "tariff_invalid" };
+  return TARIFFS.get(kind)?.quote(rawParams, request, context) ?? INVALID;
 }
 
 /**
@@ -50,4 +77,9 @@ export function quoteTariff(
  */
 export function isTariffValid(kind: string, rawParams: unknown, refs: TariffRefs): boolean {
   return TARIFFS.get(kind)?.valid(rawParams, refs) ?? false;
+}
+
+/** Доплаты тарифа для формы и заказа (ADR-0008 §4); `null` — тариф заполнен с ошибкой. */
+export function tariffExtras(kind: string, rawParams: unknown): TariffExtras | null {
+  return TARIFFS.get(kind)?.extras(rawParams) ?? null;
 }

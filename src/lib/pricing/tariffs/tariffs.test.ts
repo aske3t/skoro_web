@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTariffValid, quoteTariff } from "./index";
+import { isTariffValid, quoteTariff, tariffExtras } from "./index";
 
 const CONTEXT = {
   optionName: "Доставка по городу",
@@ -135,5 +135,60 @@ describe("isTariffValid", () => {
     ["a location of another client", "slot_table", { default: {}, byLocation: { [OTHER_LOCATION]: { express: 1 } } }],
   ])("rejects %s", (_, kind, params) => {
     expect(isTariffValid(kind, params, refs)).toBe(false);
+  });
+});
+
+describe("extras: buyout fee (ADR-0008 §3, §4)", () => {
+  const extras = { buyoutFee: 50, buyoutLimit: 3000 };
+  const withBuyout = (slotSlug: string) => ({ ...request(slotSlug), buyout: true });
+
+  it("adds the fee as a separate line of any tariff kind", () => {
+    expect(quoteTariff("flat", { price: 200, extras }, withBuyout("express"), CONTEXT)).toEqual({
+      ok: true,
+      quote: {
+        total: 250,
+        currency: "CZK",
+        breakdown: [
+          { label: "Доставка по городу", amount: 200 },
+          { label: "Выкуп", amount: 50, kind: "buyout_fee" },
+        ],
+        pricingVersion: "flat/1",
+      },
+    });
+    const slots = quoteTariff("slot_table", { default: { express: 220 }, extras }, withBuyout("express"), CONTEXT);
+    expect(slots).toMatchObject({ ok: true, quote: { total: 270 } });
+  });
+
+  it("charges nothing extra without the buyout", () => {
+    const result = quoteTariff("flat", { price: 200, extras }, request("express"), CONTEXT);
+    expect(result).toMatchObject({ ok: true, quote: { total: 200, breakdown: [{ amount: 200 }] } });
+  });
+
+  it("refuses a buyout the tariff has no fee for", () => {
+    expect(quoteTariff("flat", { price: 200 }, withBuyout("express"), CONTEXT)).toEqual(INVALID);
+  });
+
+  it.each([
+    ["a fee without a limit", { buyoutFee: 50 }],
+    ["a limit without a fee", { buyoutLimit: 3000 }],
+    ["a negative fee", { buyoutFee: -1, buyoutLimit: 3000 }],
+    ["a zero limit", { buyoutFee: 50, buyoutLimit: 0 }],
+    ["an unknown key", { buyoutFee: 50, buyoutLimit: 3000, van: 100 }],
+  ])("rejects broken extras: %s", (_name, broken) => {
+    expect(quoteTariff("flat", { price: 200, extras: broken }, request("express"), CONTEXT)).toEqual(INVALID);
+    expect(isTariffValid("flat", { price: 200, extras: broken }, { slotSlugs: [], locationIds: [] })).toBe(false);
+  });
+
+  it("is valid on save next to the params of the kind", () => {
+    const refs = { slotSlugs: ["express"], locationIds: [] };
+    expect(isTariffValid("slot_table", { default: { express: 1 }, extras }, refs)).toBe(true);
+    expect(isTariffValid("flat", { price: 1, extras: {} }, refs)).toBe(true);
+  });
+
+  it("tells the form the fee and the limit, or null", () => {
+    expect(tariffExtras("flat", { price: 200, extras })).toEqual({ buyout: { fee: 50, limit: 3000 } });
+    expect(tariffExtras("flat", { price: 200 })).toEqual({ buyout: null });
+    expect(tariffExtras("flat", { price: 200, extras: { buyoutFee: 50 } })).toBeNull();
+    expect(tariffExtras("per_km", { price: 200 })).toBeNull();
   });
 });

@@ -4,7 +4,8 @@
 /** Совпадает с версиями сайта из `src/lib/audience.ts`. */
 export type PricingAudience = "business" | "personal";
 
-export type QuoteLine = { label: string; amount: number };
+/** `kind` — строка доплаты (ADR-0008 §3): по нему карточка и письмо находят комиссию за выкуп. */
+export type QuoteLine = { label: string; amount: number; kind?: "buyout_fee" };
 
 /** Расчёт стоимости: итог, разбивка и версия тарифа — для снимка цены в заказе (ADR-0004 §5). */
 export type Quote = {
