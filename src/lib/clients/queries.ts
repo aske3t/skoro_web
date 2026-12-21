@@ -1,5 +1,6 @@
 import type { AdminClient } from "../supabase/admin.ts";
 import type { QuestionLead } from "../leads/question-leads.ts";
+import { pointRolesOf } from "../options/points.ts";
 import { describeTariff } from "./tariff-view.ts";
 import type { ClientCardData, ClientListItem, LeadDraft, LeadView, ServiceLocationView, SlotView } from "./view.ts";
 
@@ -13,6 +14,15 @@ export async function listClients(db: AdminClient): Promise<ClientListItem[]> {
     .order("name");
   if (error) throw error;
   return data.map(({ client_contacts, ...client }) => ({ ...client, contacts: client_contacts.length }));
+}
+
+/** Роли точек в услуге — названиями; неизвестные точки не показываются. */
+function pointsOf(defaults: unknown, locations: readonly { id: string; name: string }[]) {
+  const roles = pointRolesOf(defaults);
+  if (!roles) return null;
+  const names = (ids: string[]) =>
+    ids.flatMap((id) => locations.find((location) => location.id === id)?.name ?? []);
+  return { pickup: names(roles.pickup), delivery: names(roles.delivery) };
 }
 
 /** Пункт приёма «Куда» по умолчанию (услуга «Забор»). Чужие и битые значения не показываются. */
@@ -91,6 +101,7 @@ export async function loadClientCard(db: AdminClient, clientId: string, now = ne
       tariff: describeTariff(option.tariff_kind, option.tariff_params, slots.data, row.client_locations),
       pickup: pickupOf(option.form_defaults, row.client_locations),
       delivery: deliveryOf(option.form_defaults, row.client_locations),
+      points: pointsOf(option.form_defaults, row.client_locations),
     })),
   };
 }

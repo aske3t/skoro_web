@@ -344,6 +344,13 @@ describe("city_delivery defaults", () => {
     expect(cityDelivery.defaultsSchema.safeParse({ deliveryLocationId: "depot" }).success).toBe(false);
   });
 
+  it("accepts the point roles of a service (P-59)", () => {
+    const points = { pickup: [LOCATION], delivery: [DROPOFF] };
+    expect(cityDelivery.defaultsSchema.safeParse({ points, deliveryLocationId: DROPOFF }).success).toBe(true);
+    expect(cityDelivery.defaultsSchema.safeParse({ points: { pickup: ["shop"], delivery: [] } }).success).toBe(false);
+    expect(cityDelivery.defaultsSchema.safeParse({ points: { pickup: [] } }).success).toBe(false);
+  });
+
   it("accepts a fixed pickup point", () => {
     expect(cityDelivery.defaultsSchema.safeParse({ pickupLocationId: LOCATION }).success).toBe(true);
     expect(cityDelivery.defaultsSchema.safeParse({}).success).toBe(true);

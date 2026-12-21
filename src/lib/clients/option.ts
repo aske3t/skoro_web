@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { optionalText } from "../leads/schema.ts";
 import { getFormKind } from "../options/forms/index.ts";
+import type { PointRoles } from "../options/points.ts";
 import { isTariffValid, type TariffRefs } from "../pricing/tariffs/index.ts";
 import { DEFAULT_OPTION_FORM_KIND, TARIFF_KINDS, type ClientFieldErrors, type TariffKindName } from "./constants.ts";
 import { fieldErrorsOf } from "./field-errors.ts";
@@ -33,7 +34,8 @@ export type OptionData = {
   tariffParams: ({ price: number } | { default: PriceTable; byLocation?: Record<string, PriceTable> }) & {
     extras?: TariffExtrasData;
   };
-  formDefaults: { pickupLocationId?: string; deliveryLocationId?: string };
+  /** `points` — роли точек в услуге (P-59): пишет форма «➕ Услуга», не `parseOption`. */
+  formDefaults: { pickupLocationId?: string; deliveryLocationId?: string; points?: PointRoles };
 };
 
 export type ParsedOption = { ok: true; option: OptionData } | { ok: false; fieldErrors: ClientFieldErrors };

@@ -18,13 +18,13 @@ const CONTACT: OrderingContact = {
   paymentMethod: "invoice",
 };
 
-const optionRow = (tariff_params: unknown = { default: { express: 220, slot_3h: 170 } }) => ({
+const optionRow = (tariff_params: unknown = { default: { express: 220, slot_3h: 170 } }, form_defaults: unknown = {}) => ({
   id: OPTION_ID,
   custom_name: null,
   display_order: 0,
   tariff_kind: "slot_table",
   tariff_params,
-  form_defaults: {},
+  form_defaults,
   active: true,
   service_options: { name: "Доставка по городу", form_kind: "city_delivery", active: true, display_order: 0 },
 });
@@ -133,6 +133,32 @@ describe("placeOrder", () => {
     const result = await placeOrder(db, input({ pickupLocationId: LOCATION_ID, deliveryLocationId: DEPOT_ID }));
     expect(result).toMatchObject({ ok: true });
     expect(rpcArgs(queries)).toMatchObject({ p_from_address: "Brno, Skladová 1", p_to_address: "Brno, Depo 5" });
+  });
+
+  describe("point roles of the service (P-59)", () => {
+    // «Забор»: склад, который у клиента — точка забора, в этой услуге — «Куда».
+    const pickupService = () => optionRow(undefined, { points: { pickup: [], delivery: [LOCATION_ID] } });
+
+    it("takes a point in the role it has in this service", async () => {
+      const { db, queries } = fakeSupabase([ok(pickupService()), ok(LOCATIONS), ...slotData(), ok({ id: ORDER_ID, number: 22 })]);
+      const result = await placeOrder(db, input({ pickupAddress: "Brno, Česká 1", deliveryLocationId: LOCATION_ID }));
+      expect(result).toMatchObject({ ok: true });
+      expect(rpcArgs(queries)).toMatchObject({ p_from_address: "Brno, Česká 1", p_to_address: "Brno, Skladová 1" });
+    });
+
+    it("refuses the point in a role it does not have here, and a point outside the service", async () => {
+      const asPickup = await placeOrder(
+        fakeSupabase([ok(pickupService()), ok(LOCATIONS)]).db,
+        input({ pickupLocationId: LOCATION_ID, deliveryAddress: "Brno" }),
+      );
+      expect(asPickup).toEqual({ ok: false, code: "validation", fieldErrors: { pickupLocationId: "invalid" } });
+
+      const outside = await placeOrder(
+        fakeSupabase([ok(pickupService()), ok(LOCATIONS)]).db,
+        input({ pickupAddress: "Brno", deliveryLocationId: DEPOT_ID }),
+      );
+      expect(outside).toEqual({ ok: false, code: "validation", fieldErrors: { deliveryLocationId: "invalid" } });
+    });
   });
 
   it("refuses a point that is not the client's", async () => {

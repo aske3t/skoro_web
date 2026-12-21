@@ -7,14 +7,14 @@ import { addClientService, loadNewServiceForm, type AddServiceState } from "@/li
 import { SERVICE_NAME_MAX, type ClientFieldErrors } from "@/lib/clients/constants";
 import type { ServiceLocationView, SlotView } from "@/lib/clients/view";
 import { AdminError, useAdminData, useInitData } from "./AdminShell";
-import { FieldError, TextField } from "./fields";
-import { emptyOption, type NewClientState } from "./new-client-state";
+import { CheckGroup, FieldError, TextField } from "./fields";
+import { initialServiceState, withPointRole, withRoles, type ServiceState } from "./service-state";
 import { TariffFields } from "./TariffFields";
 import { Hint, primaryButton, Section, textButton } from "./ui";
 
 /**
  * «➕ Услуга» в карточке клиента (ADR-0008 §8): своё название и тариф на форме «Доставка по городу».
- * «Забор» — такая услуга с «Куда по умолчанию» = пункт приёма клиента; «Выкуп» — комиссия и лимит.
+ * Роль каждой точки — в этой услуге (P-59): у «Забора» магазин — «Куда». «Выкуп» — комиссия и лимит.
  */
 export function NewService({ clientId }: { clientId: string }) {
   const state = useAdminData(loadNewServiceForm, clientId);
@@ -47,8 +47,7 @@ function ServiceForm({
   const router = useRouter();
   // `id` выдаёт форма: повторное нажатие не создаст вторую услугу.
   const [id] = useState(() => crypto.randomUUID());
-  const [name, setName] = useState("");
-  const [option, setOption] = useState<NewClientState["option"]>(emptyOption);
+  const [form, setForm] = useState<ServiceState>(initialServiceState);
   const [errors, setErrors] = useState<ClientFieldErrors>({});
   const [failure, setFailure] = useState<Exclude<AddServiceState, { status: "ok" }> | null>(null);
   const [pending, startTransition] = useTransition();
@@ -62,7 +61,7 @@ function ServiceForm({
     event.preventDefault();
     if (pending) return;
     startTransition(async () => {
-      const result = await addClientService(initData, clientId, { id, name, option }).catch(
+      const result = await addClientService(initData, clientId, { id, ...form }).catch(
         (): AddServiceState => ({ status: "error", code: "server_error" }),
       );
       if (result.status === "ok") {
@@ -84,25 +83,62 @@ function ServiceForm({
           name="name"
           label="Название для клиента"
           hint="Так услугу увидят в «Новый заказ», например «Забор». Форма — как у доставки по городу."
-          value={name}
+          value={form.name}
           maxLength={SERVICE_NAME_MAX}
           error={errors.name}
-          onChange={(value) => {
-            setName(value);
+          onChange={(name) => {
+            setForm((prev) => ({ ...prev, name }));
             clear("name");
           }}
         />
       </Section>
 
+      <Section title="Точки в этой услуге">
+        {locations.length === 0 ? (
+          <Hint>Точек нет: адреса «Откуда» и «Куда» клиент вводит в заказе сам.</Hint>
+        ) : (
+          <div className="space-y-4">
+            <Hint>Не отмечена — в заказе этой услуги точки нет, только адрес. Роль действует только здесь.</Hint>
+            {locations.map((location) => (
+              <CheckGroup
+                key={location.id}
+                name={`points.${location.id}`}
+                label={location.name}
+                error={errors.points}
+                errorText="Точка недоступна: обновите страницу."
+                options={[
+                  {
+                    label: "Забираем отсюда — «Откуда»",
+                    checked: form.points.pickup.includes(location.id),
+                    onChange: (on) => {
+                      setForm((prev) => withPointRole(prev, location.id, "pickup", on));
+                      clear("points");
+                    },
+                  },
+                  {
+                    label: "Привозим сюда — «Куда»",
+                    checked: form.points.delivery.includes(location.id),
+                    onChange: (on) => {
+                      setForm((prev) => withPointRole(prev, location.id, "delivery", on));
+                      clear("points");
+                    },
+                  },
+                ]}
+              />
+            ))}
+          </div>
+        )}
+      </Section>
+
       <Section title="Тариф">
         <TariffFields
-          option={option}
+          option={form.option}
           slots={slots}
-          locations={locations}
+          locations={withRoles(locations, form.points)}
           errors={errors}
           deliveryDefault
           onChange={(change, touched) => {
-            setOption((prev) => ({ ...prev, ...change }));
+            setForm((prev) => ({ ...prev, option: { ...prev.option, ...change } }));
             clear(touched);
           }}
         />

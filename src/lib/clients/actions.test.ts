@@ -313,7 +313,8 @@ describe("client services (ADR-0008 §8)", () => {
   const service = (over: Record<string, unknown> = {}) => ({
     id: SERVICE_ID,
     name: "Забор",
-    option: { tariffKind: "flat", price: "150", buyoutFee: "50", buyoutLimit: "3000", deliveryLocationId: DEPOT },
+    points: { pickup: [], delivery: [SHOP] },
+    option: { tariffKind: "flat", price: "150", buyoutFee: "50", buyoutLimit: "3000", deliveryLocationId: SHOP },
     ...over,
   });
 
@@ -351,19 +352,20 @@ describe("client services (ADR-0008 §8)", () => {
       option: {
         tariff_kind: "flat",
         tariff_params: { price: 150, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
-        form_defaults: { deliveryLocationId: DEPOT },
+        form_defaults: { deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP] } },
       },
       created_by_tg_id: 100,
     });
   });
 
-  it("does not let a default point be a disabled one", async () => {
+  it("does not give a role to a disabled point", async () => {
     const queries = useDb([CLIENT_ROW, SLOTS]);
-    const option = { tariffKind: "flat", price: "150", deliveryLocationId: "66666666-6666-4666-8666-666666666666" };
-    expect(await actions.addClientService(initData(), CLIENT_ID, service({ option }))).toEqual({
+    const points = { pickup: ["66666666-6666-4666-8666-666666666666"], delivery: [] };
+    const option = { tariffKind: "flat", price: "150" };
+    expect(await actions.addClientService(initData(), CLIENT_ID, service({ points, option }))).toEqual({
       status: "error",
       code: "validation",
-      fieldErrors: { "option.deliveryLocationId": "invalid" },
+      fieldErrors: { points: "invalid" },
     });
     expect(queries).toHaveLength(2);
   });

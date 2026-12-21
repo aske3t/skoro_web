@@ -168,6 +168,17 @@ describe("loadOrderForm", () => {
     expect(state.status === "ok" && state.form.buyout).toEqual({ fee: 50, limit: 3000 });
   });
 
+  it("gives the points the roles they have in this service and keeps the roles out of the defaults", async () => {
+    vi.mocked(loadClientOption).mockResolvedValue(
+      option({ points: { pickup: [], delivery: [LOCATION_ID] }, deliveryLocationId: LOCATION_ID }),
+    );
+    const state = await loadOrderForm(initData(), OPTION_ID);
+    expect(state.status === "ok" && state.form.locations).toEqual([
+      { id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1", isPickup: false, isDropoff: true },
+    ]);
+    expect(state.status === "ok" && state.form.defaults).toEqual({ deliveryLocationId: LOCATION_ID });
+  });
+
   it("keeps a default «Куда» only if it is the client's drop-off point", async () => {
     const DEPOT_ID = "55555555-5555-4555-8555-555555555555";
     vi.mocked(loadClientLocations).mockResolvedValue([

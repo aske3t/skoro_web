@@ -11,15 +11,17 @@ const LOCATIONS = [
   { id: DEPOT, isPickup: false, isDropoff: true },
 ];
 
+// «Забор»: магазин — точка забора клиента, а в этой услуге — «Куда» (P-59).
 const form = (over: Record<string, unknown> = {}) => ({
   id: SERVICE,
   name: "  Забор ",
-  option: { tariffKind: "flat", price: "150", buyoutFee: "50", buyoutLimit: "3000", deliveryLocationId: DEPOT },
+  points: { pickup: [], delivery: [SHOP] },
+  option: { tariffKind: "flat", price: "150", buyoutFee: "50", buyoutLimit: "3000", deliveryLocationId: SHOP },
   ...over,
 });
 
 describe("parseNewService", () => {
-  it("reads the name and the tariff with the buyout and the default «Куда»", () => {
+  it("reads the name, the point roles and the tariff with the buyout and the default «Куда»", () => {
     expect(parseNewService(form(), SLOTS, LOCATIONS)).toEqual({
       ok: true,
       data: {
@@ -28,9 +30,25 @@ describe("parseNewService", () => {
         option: {
           tariffKind: "flat",
           tariffParams: { price: 150, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
-          formDefaults: { deliveryLocationId: DEPOT },
+          formDefaults: { deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP] } },
         },
       },
+    });
+  });
+
+  it("takes the roles without repeats and allows a service with no points", () => {
+    const both = parseNewService(form({ points: { pickup: [DEPOT, DEPOT], delivery: [SHOP, DEPOT] } }), SLOTS, LOCATIONS);
+    expect(both).toMatchObject({ ok: true, data: { option: { formDefaults: { points: { pickup: [DEPOT], delivery: [SHOP, DEPOT] } } } } });
+
+    const none = parseNewService(form({ points: undefined, option: { tariffKind: "flat", price: "150" } }), SLOTS, LOCATIONS);
+    expect(none).toMatchObject({ ok: true, data: { option: { formDefaults: { points: { pickup: [], delivery: [] } } } } });
+  });
+
+  it("refuses a role for a point that is not the client's enabled point", () => {
+    const other = "00000000-0000-4000-8000-000000000009";
+    expect(parseNewService(form({ points: { pickup: [other], delivery: [] }, option: { tariffKind: "flat", price: "1" } }), SLOTS, LOCATIONS)).toEqual({
+      ok: false,
+      fieldErrors: { points: "invalid" },
     });
   });
 
@@ -44,8 +62,8 @@ describe("parseNewService", () => {
     });
   });
 
-  it("checks the default points against the client's points of the right kind", () => {
-    const swapped = { tariffKind: "flat", price: "150", pickupLocationId: DEPOT, deliveryLocationId: SHOP };
+  it("checks the default points and the point prices against the roles in this service, not the point kinds", () => {
+    const swapped = { tariffKind: "flat", price: "150", pickupLocationId: SHOP, deliveryLocationId: DEPOT };
     expect(parseNewService(form({ option: swapped }), SLOTS, LOCATIONS)).toEqual({
       ok: false,
       fieldErrors: { "option.pickupLocationId": "invalid", "option.deliveryLocationId": "invalid" },
@@ -67,7 +85,7 @@ describe("buildServicePayload", () => {
       option: {
         tariff_kind: "flat",
         tariff_params: { price: 150, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
-        form_defaults: { deliveryLocationId: DEPOT },
+        form_defaults: { deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP] } },
       },
       created_by_tg_id: 42,
     });

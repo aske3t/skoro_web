@@ -12,6 +12,7 @@ import {
 import { composePhone } from "../../leads/phone-format.ts";
 import { formatPragueDateTime, parsePragueLocal } from "../../orders/prague-time.ts";
 import { BUYOUT_ORDER_REF_MAX, CITY_DELIVERY_FIELDS, CITY_DELIVERY_LABELS, DELIVERY_MODES } from "./constants.ts";
+import { pointRolesSchema } from "../points.ts";
 import type { BuyoutValue, FormKind, FormSummaryLine } from "./types.ts";
 
 const UUID_INPUT_MAX = 64;
@@ -137,6 +138,8 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
     pickupLocationId: z.uuid().optional(),
     pickupAddress: z.string().trim().min(1).max(ADDRESS_MAX).optional(),
     deliveryLocationId: z.uuid().optional(),
+    // Роли точек в этой услуге (P-59): какие точки клиента здесь «Откуда», а какие «Куда».
+    points: pointRolesSchema.optional(),
   }),
 
   toTariffRequest(values, slotSlug) {

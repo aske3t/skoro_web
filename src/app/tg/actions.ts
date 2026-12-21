@@ -5,6 +5,7 @@ import { PHOTO_MAX_BYTES } from "@/lib/leads/constants";
 import { checkPhoto, type PhotoUpload } from "@/lib/leads/photo";
 import type { FieldErrorCode } from "@/lib/leads/schema";
 import { getFormKind } from "@/lib/options/forms";
+import { applyPointRoles } from "@/lib/options/points";
 import { loadClientOption } from "@/lib/orders/options";
 import { placeOrder, previewPrice, type OrderErrorCode, type OrderingContact } from "@/lib/orders/place-order";
 import { tariffExtras } from "@/lib/pricing/tariffs";
@@ -95,12 +96,15 @@ export async function loadOrderForm(initData: string, clientOptionId: string): P
     const form = option && getFormKind(option.formKind);
     if (!option || !form) return { status: "error", code: "option_unavailable" };
 
-    const locations = await loadClientLocations(db, auth.contact.clientId);
+    // Точки и их роли — как в этой услуге (P-59): у «Забора» магазин — «Куда», а не «Откуда».
+    const locations = applyPointRoles(option.formDefaults, await loadClientLocations(db, auth.contact.clientId));
 
     // Битое предзаполнение не мешает заказать: форма просто открывается пустой.
     const parsed = form.defaultsSchema.safeParse(option.formDefaults);
     if (!parsed.success) console.warn("[tg] form_defaults ignored for option", option.id);
-    const defaults = (parsed.success ? parsed.data : {}) as OrderFormData["defaults"];
+    const defaults = { ...((parsed.success ? parsed.data : {}) as OrderFormData["defaults"] & { points?: unknown }) };
+    // Роли точек уже применены к списку: в браузер они не нужны.
+    delete defaults.points;
     // Точка по умолчанию — только своя точка забора: пункт приёма в «Откуда» не подставляется.
     if (defaults.pickupLocationId && !locations.some((l) => l.id === defaults.pickupLocationId && l.isPickup)) {
       delete defaults.pickupLocationId;

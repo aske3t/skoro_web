@@ -163,6 +163,11 @@ function Option({ option }: { option: OptionView }) {
           💰 Выкуп: комиссия {tariff.buyout.fee} Kč, лимит {tariff.buyout.limit} Kč
         </p>
       )}
+      {option.points && (
+        <p className={`mt-3 break-words text-sm ${hintClass}`}>
+          Откуда: {option.points.pickup.join(", ") || "только адрес"} · Куда: {option.points.delivery.join(", ") || "только адрес"}
+        </p>
+      )}
       {option.pickup && <p className={`mt-3 break-words text-sm ${hintClass}`}>Забор по умолчанию: {option.pickup}</p>}
       {option.delivery && <p className={`mt-1 break-words text-sm ${hintClass}`}>Куда по умолчанию: {option.delivery}</p>}
     </li>

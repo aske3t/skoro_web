@@ -60,6 +60,8 @@ export type OptionView = {
   pickup: string | null;
   /** Пункт приёма «Куда» по умолчанию — у услуги «Забор». */
   delivery: string | null;
+  /** Названия точек по ролям в этой услуге (P-59); `null` — действует тип самих точек. */
+  points: { pickup: string[]; delivery: string[] } | null;
 };
 
 export type ClientCardData = {

@@ -76,6 +76,7 @@ describe("loadClientCard", () => {
       active: true,
       pickup: "Магазин",
       delivery: null,
+      points: null,
       tariff: {
         valid: true,
         lines: [
@@ -86,6 +87,12 @@ describe("loadClientCard", () => {
         buyout: null,
       },
     });
+  });
+
+  it("names the points of a service by their roles in it (P-59)", async () => {
+    const option = { ...ROW.client_options[0], form_defaults: { points: { pickup: [], delivery: [SHOP, "99999999-9999-4999-8999-999999999999"] } } };
+    const { db } = fakeSupabase([ok({ ...ROW, client_options: [option] }), ok(SLOTS)]);
+    expect((await loadClientCard(db, CLIENT_ID))?.options[0].points).toEqual({ pickup: [], delivery: ["Магазин"] });
   });
 
   it("names the default «Куда» of a pickup service and hides an unknown one", async () => {

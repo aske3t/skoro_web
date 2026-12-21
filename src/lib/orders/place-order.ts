@@ -1,6 +1,7 @@
 import type { Json } from "@/types/database";
 import type { FieldErrorCode } from "../leads/schema.ts";
 import { getFormFieldErrors, getFormKind, type BuyoutValue, type FormSummaryLine } from "../options/forms/index.ts";
+import { applyPointRoles } from "../options/points.ts";
 import { quoteTariff, tariffExtras, type TariffRequest } from "../pricing/tariffs/index.ts";
 import type { Quote } from "../pricing/types.ts";
 import type { AdminClient } from "../supabase/admin.ts";
@@ -165,10 +166,12 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
     }
   }
 
-  // Точка должна быть этого клиента и нужного типа: в «Откуда» — забор, в «Куда» — пункт приёма (P-56).
+  // Точка должна быть этого клиента и с нужной ролью в этой услуге: в «Откуда» — забор, в «Куда» — приём
+  // (P-56; роли услуги — P-59).
   const pickupId = form.pickupLocationId(values);
   const deliveryId = form.deliveryLocationId(values);
-  const locations = pickupId || deliveryId ? await loadClientLocations(db, contact.clientId) : [];
+  const locations =
+    pickupId || deliveryId ? applyPointRoles(option.formDefaults, await loadClientLocations(db, contact.clientId)) : [];
   const location = pickupId ? (locations.find((l) => l.id === pickupId && l.isPickup) ?? null) : null;
   const dropoff = deliveryId ? (locations.find((l) => l.id === deliveryId && l.isDropoff) ?? null) : null;
   const pointErrors: Record<string, FieldErrorCode> = {};

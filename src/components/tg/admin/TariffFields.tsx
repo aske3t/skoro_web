@@ -123,11 +123,8 @@ export function TariffFields({
         </div>
       )}
 
-      {deliveryDefault && dropoffs.length === 0 && (
-        <Hint>
-          «Куда привозить по умолчанию» выбирается из пунктов приёма, а их у клиента нет. Для «Забора» отметьте у
-          точки «Привозим сюда»: правка точки в админке — позже, пока SQL из руководства.
-        </Hint>
+      {deliveryDefault && locations.length > 0 && dropoffs.length === 0 && (
+        <Hint>«Куда привозить по умолчанию» появится, когда у точки выше будет отмечено «Привозим сюда».</Hint>
       )}
 
       {deliveryDefault && dropoffs.length > 0 && (
