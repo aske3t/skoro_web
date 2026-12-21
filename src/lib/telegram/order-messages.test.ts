@@ -14,6 +14,7 @@ import { parseOrderCallback } from "./order-callback";
 import {
   buildOrderCard,
   buildOrderKeyboard,
+  CARD_SEPARATOR,
   clientDeliveryState,
   formatOrderCard,
   orderStatusNotes,
@@ -66,10 +67,46 @@ describe("formatOrderCard", () => {
     expect(card).toContain("Куда: Brno &amp; Co");
   });
 
-  it("splits the price into the delivery and the buyout fee", () => {
-    const withBuyout = formatOrderCard({ ...ORDER, total: 270, buyoutFee: 50, buyout: { amount: 1200, orderRef: null } });
-    expect(withBuyout).toContain("Слот: Экспресс · Цена: 270 Kč (доставка 220 + выкуп 50)");
-    expect(card).not.toContain("выкуп");
+  it("splits the card into blocks with separators", () => {
+    const blocks = card.split(`\n${CARD_SEPARATOR}\n`);
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0]).toContain("Контакт: Анна");
+    expect(blocks[1]).toContain("Откуда: Склад, Brno");
+    expect(blocks[2]).toContain("Оплата: по счёту");
+  });
+
+  describe("with a buyout", () => {
+    const withBuyout = formatOrderCard({
+      ...ORDER,
+      summary: [...ORDER.summary, { field: "buyout", label: "💰 Выкуп", value: "1200 Kč, заказ №<A-17>" }],
+      total: 270,
+      buyoutFee: 50,
+      buyout: { amount: 1200, orderRef: "<A-17>" },
+    });
+
+    it("puts the buyout into its own bold block before the price", () => {
+      const blocks = withBuyout.split(`\n${CARD_SEPARATOR}\n`);
+      expect(blocks).toHaveLength(4);
+      expect(blocks[2]).toBe(
+        [
+          "<b>💰 Выкуп: заплатить 1200 Kč</b>",
+          "<b>Заказ или бронь: №&lt;A-17&gt;</b>",
+          "Чек — фото ответом на это сообщение.",
+        ].join("\n"),
+      );
+      // В сводке выкуп не повторяется.
+      expect(blocks[1]).not.toContain("Выкуп");
+    });
+
+    it("names the fee so it is not taken for the buyout amount", () => {
+      expect(withBuyout).toContain("Цена: 270 Kč (доставка 220 + комиссия за выкуп 50)");
+      expect(card).not.toContain("выкуп");
+    });
+
+    it("leaves out the order number when there is none", () => {
+      const noRef = formatOrderCard({ ...ORDER, total: 270, buyoutFee: 50, buyout: { amount: 300, orderRef: null } });
+      expect(noRef).toContain("<b>💰 Выкуп: заплатить 300 Kč</b>\nЧек — фото ответом на это сообщение.");
+    });
   });
 
   it("fits a long comment into the Telegram limit", () => {

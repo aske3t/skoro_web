@@ -562,11 +562,11 @@ function BuyoutFields({
   );
 }
 
-/** «270 Kč (доставка 220 + выкуп 50)»: комиссию клиент видит отдельно от доставки. */
+/** «270 Kč (доставка 220 + комиссия за выкуп 50)»: комиссию клиент видит отдельно от доставки. */
 function priceText(price: Extract<PricePreviewState, { status: "ok" }>): string {
   return price.buyoutFee === null
     ? `${price.total} Kč`
-    : `${price.total} Kč (доставка ${price.total - price.buyoutFee} + выкуп ${price.buyoutFee})`;
+    : `${price.total} Kč (доставка ${price.total - price.buyoutFee} + комиссия за выкуп ${price.buyoutFee})`;
 }
 
 /**

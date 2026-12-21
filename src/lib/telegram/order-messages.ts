@@ -49,9 +49,21 @@ function clip(value: string): string {
   return chars.length > VALUE_MAX ? `${chars.slice(0, VALUE_MAX).join("")}…` : value;
 }
 
+/** Разделитель блоков карточки: шапка, что везём, выкуп, цена. */
+export const CARD_SEPARATOR = "──────────";
+
 /** Цена с комиссией за выкуп раскладывается: курьеру и админу видно, за что сумма (ADR-0008 §4). */
 function priceText({ total, buyoutFee }: Pick<PlacedOrder, "total" | "buyoutFee">): string {
-  return buyoutFee === null ? `${total} Kč` : `${total} Kč (доставка ${total - buyoutFee} + выкуп ${buyoutFee})`;
+  return buyoutFee === null ? `${total} Kč` : `${total} Kč (доставка ${total - buyoutFee} + комиссия за выкуп ${buyoutFee})`;
+}
+
+/** Выкуп — отдельным жирным блоком: эти деньги курьер платит в точке, их нельзя пропустить. */
+function buyoutBlock(buyout: NonNullable<PlacedOrder["buyout"]>): string[] {
+  return [
+    `<b>💰 Выкуп: заплатить ${buyout.amount} Kč</b>`,
+    ...(buyout.orderRef ? [`<b>Заказ или бронь: №${escapeHtml(clip(buyout.orderRef))}</b>`] : []),
+    "Чек — фото ответом на это сообщение.",
+  ];
 }
 
 /** `notes` — готовый HTML (вызывающий экранирует сам), дописывается под карточкой. */
@@ -59,15 +71,27 @@ export function formatOrderCard(order: PlacedOrder, notes: string[] = []): strin
   const phone = order.contactPhone
     ? `, <a href="tel:${escapeHtml(order.contactPhone)}">${escapeHtml(order.contactPhone)}</a>`
     : "";
-  const card = [
-    `<b>Новый заказ${order.number !== null ? ` №${order.number}` : ""} · ${escapeHtml(order.optionName)}</b>`,
-    `Клиент: ${escapeHtml(order.clientName)}`,
-    `Контакт: ${escapeHtml(order.contactName)}${phone}`,
-    ...order.summary.map((line) => `${escapeHtml(line.label)}: ${escapeHtml(clip(line.value))}`),
-    `Слот: ${escapeHtml(order.slotLabel)} · Цена: ${priceText(order)}`,
-    `Оплата: ${escapeHtml(PAYMENT_LABEL[order.paymentMethod] ?? order.paymentMethod)}`,
-    `ID: ${order.id}`,
-  ].join("\n");
+  const blocks = [
+    [
+      `<b>Новый заказ${order.number !== null ? ` №${order.number}` : ""} · ${escapeHtml(order.optionName)}</b>`,
+      `Клиент: ${escapeHtml(order.clientName)}`,
+      `Контакт: ${escapeHtml(order.contactName)}${phone}`,
+    ],
+    // Строка выкупа из сводки не повторяется: у выкупа свой блок.
+    order.summary
+      .filter((line) => !(order.buyout && line.field === "buyout"))
+      .map((line) => `${escapeHtml(line.label)}: ${escapeHtml(clip(line.value))}`),
+    ...(order.buyout ? [buyoutBlock(order.buyout)] : []),
+    [
+      `Слот: ${escapeHtml(order.slotLabel)} · Цена: ${priceText(order)}`,
+      `Оплата: ${escapeHtml(PAYMENT_LABEL[order.paymentMethod] ?? order.paymentMethod)}`,
+      `ID: ${order.id}`,
+    ],
+  ];
+  const card = blocks
+    .filter((lines) => lines.length > 0)
+    .map((lines) => lines.join("\n"))
+    .join(`\n${CARD_SEPARATOR}\n`);
   return notes.length > 0 ? `${card}\n\n${notes.join("\n")}` : card;
 }
 
