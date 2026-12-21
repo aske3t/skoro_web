@@ -16,18 +16,21 @@ export function TariffFields({
   locations,
   errors,
   onChange,
+  deliveryDefault = false,
 }: {
   option: Option;
   slots: SlotView[];
-  locations: LocationForm[];
+  locations: TariffLocation[];
   errors: ClientFieldErrors;
   /** `touched` — путь поля, ошибку которого пора убрать. */
   onChange: (change: Partial<Option>, touched: string) => void;
+  /** Показать «Куда привозить по умолчанию» — для услуги «Забор» (ADR-0008 §8). */
+  deliveryDefault?: boolean;
 }) {
   // Номер в подписи — как в разделе «Точки», где видны и пункты приёма.
-  const pickups = locations
-    .map((location, i) => ({ location, title: locationTitle(location, i) }))
-    .filter(({ location }) => location.isPickup);
+  const titled = locations.map((location, i) => ({ location, title: locationTitle(location, i) }));
+  const pickups = titled.filter(({ location }) => location.isPickup);
+  const dropoffs = titled.filter(({ location }) => location.isDropoff);
 
   return (
     <div className="space-y-4">
@@ -119,11 +122,61 @@ export function TariffFields({
           {errors["option.pickupLocationId"] && <FieldError>Выберите точку из списка.</FieldError>}
         </div>
       )}
+
+      {deliveryDefault && dropoffs.length > 0 && (
+        <div>
+          <label htmlFor="option.deliveryLocationId" className="mb-1 block text-sm">
+            Куда привозить по умолчанию
+          </label>
+          <select
+            id="option.deliveryLocationId"
+            name="option.deliveryLocationId"
+            value={option.deliveryLocationId}
+            onChange={(e) => onChange({ deliveryLocationId: e.target.value }, "option.deliveryLocationId")}
+            className={inputClass}
+          >
+            <option value="">Клиент выбирает сам</option>
+            {dropoffs.map(({ location, title }) => (
+              <option key={location.id} value={location.id}>
+                {title}
+              </option>
+            ))}
+          </select>
+          {errors["option.deliveryLocationId"] && <FieldError>Выберите пункт приёма из списка.</FieldError>}
+        </div>
+      )}
+
+      <fieldset className="space-y-4">
+        <legend className="mb-1 text-sm">Выкуп: курьер платит в точке за клиента</legend>
+        <Hint>Оба поля пустые — галочки «Выкуп» в заказе не будет.</Hint>
+        <TextField
+          name="option.buyoutFee"
+          label="Комиссия за выкуп, Kč"
+          kind="price"
+          optional
+          value={option.buyoutFee}
+          error={errors["option.buyoutFee"]}
+          onChange={(buyoutFee) => onChange({ buyoutFee }, "option.buyoutFee")}
+        />
+        <TextField
+          name="option.buyoutLimit"
+          label="Лимит выкупа, Kč"
+          kind="price"
+          optional
+          hint="Больше этой суммы клиент в заказе не укажет"
+          value={option.buyoutLimit}
+          error={errors["option.buyoutLimit"]}
+          onChange={(buyoutLimit) => onChange({ buyoutLimit }, "option.buyoutLimit")}
+        />
+      </fieldset>
     </div>
   );
 }
 
-const locationTitle = (location: LocationForm, index: number) => location.name.trim() || `Точка ${index + 1}`;
+/** Что тарифу нужно о точке: из формы нового клиента или из карточки. */
+export type TariffLocation = Pick<LocationForm, "id" | "name" | "isPickup" | "isDropoff">;
+
+const locationTitle = (location: TariffLocation, index: number) => location.name.trim() || `Точка ${index + 1}`;
 
 function LocationPrices({
   location,
@@ -133,7 +186,7 @@ function LocationPrices({
   errors,
   onChange,
 }: {
-  location: LocationForm;
+  location: TariffLocation;
   title: string;
   slots: SlotView[];
   prices: Record<string, string>;

@@ -83,6 +83,9 @@ function Card({ client }: { client: ClientCardData }) {
             <Option key={option.id} option={option} />
           ))}
         </Items>
+        <Link href={`/tg/admin/clients/${client.id}/services/new`} className={`mt-2 inline-block ${textButton}`}>
+          ➕ Услуга
+        </Link>
       </Section>
     </>
   );
@@ -155,7 +158,13 @@ function Option({ option }: { option: OptionView }) {
           <StatusMark>Тариф заполнен с ошибкой: заказать клиент не сможет.</StatusMark>
         </p>
       )}
+      {tariff.valid && tariff.buyout && (
+        <p className="mt-2 text-[15px]">
+          💰 Выкуп: комиссия {tariff.buyout.fee} Kč, лимит {tariff.buyout.limit} Kč
+        </p>
+      )}
       {option.pickup && <p className={`mt-3 break-words text-sm ${hintClass}`}>Забор по умолчанию: {option.pickup}</p>}
+      {option.delivery && <p className={`mt-1 break-words text-sm ${hintClass}`}>Куда по умолчанию: {option.delivery}</p>}
     </li>
   );
 }

@@ -64,7 +64,18 @@ export function NewClientSummary({ client: data, slots }: { client: NewClient; s
   );
 }
 
-function tariffRows({ option, locations }: NewClient, slots: SlotView[]): Row[] {
+function tariffRows(data: NewClient, slots: SlotView[]): Row[] {
+  const { extras } = data.option.tariffParams;
+  const buyout: Row[] = extras
+    ? [
+        ["Комиссия за выкуп", `${extras.buyoutFee} Kč`],
+        ["Лимит выкупа", `${extras.buyoutLimit} Kč`],
+      ]
+    : [];
+  return [...priceRows(data, slots), ...buyout];
+}
+
+function priceRows({ option, locations }: NewClient, slots: SlotView[]): Row[] {
   const params = option.tariffParams;
   if ("price" in params) return [["Любое время", `${params.price} Kč`]];
   const price = (value: number | undefined) => (value === undefined ? null : `${value} Kč`);

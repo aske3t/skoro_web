@@ -298,6 +298,94 @@ describe("createClient", () => {
   });
 });
 
+describe("client services (ADR-0008 §8)", () => {
+  const SERVICE_ID = "33333333-3333-4333-8333-333333333333";
+  const SHOP = "44444444-4444-4444-8444-444444444444";
+  const DEPOT = "55555555-5555-4555-8555-555555555555";
+  const CLIENT_ROW = ok({
+    name: "Клиент А",
+    client_locations: [
+      { id: SHOP, name: "Магазин", is_pickup: true, is_dropoff: false, active: true },
+      { id: DEPOT, name: "Склад", is_pickup: false, is_dropoff: true, active: true },
+      { id: "66666666-6666-4666-8666-666666666666", name: "Старый", is_pickup: true, is_dropoff: true, active: false },
+    ],
+  });
+  const service = (over: Record<string, unknown> = {}) => ({
+    id: SERVICE_ID,
+    name: "Забор",
+    option: { tariffKind: "flat", price: "150", buyoutFee: "50", buyoutLimit: "3000", deliveryLocationId: DEPOT },
+    ...over,
+  });
+
+  it("gives the form the client's name, the slots and the enabled points", async () => {
+    useDb([CLIENT_ROW, SLOTS]);
+    expect(await actions.loadNewServiceForm(initData(), CLIENT_ID)).toEqual({
+      status: "ok",
+      clientName: "Клиент А",
+      slots: [
+        { slug: "day", label: "День", basePrice: 150 },
+        { slug: "evening", label: "Вечер", basePrice: 200 },
+      ],
+      locations: [
+        { id: SHOP, name: "Магазин", isPickup: true, isDropoff: false },
+        { id: DEPOT, name: "Склад", isPickup: false, isDropoff: true },
+      ],
+    });
+  });
+
+  it("answers not_found to a broken id and an unknown client", async () => {
+    expect(await actions.loadNewServiceForm(initData(), "x")).toEqual({ status: "error", code: "not_found" });
+    useDb([ok(null)]);
+    expect(await actions.loadNewServiceForm(initData(), CLIENT_ID)).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("adds the service on behalf of the admin", async () => {
+    const queries = useDb([CLIENT_ROW, SLOTS, ok(SERVICE_ID)]);
+    expect(await actions.addClientService(initData(), CLIENT_ID, service())).toEqual({ status: "ok" });
+
+    const [, fn, args] = queries[2][0] as [string, string, { p: Record<string, unknown> }];
+    expect(fn).toBe("admin_add_client_service");
+    expect(args.p).toEqual({
+      client_id: CLIENT_ID,
+      service: { id: SERVICE_ID, name: "Забор", form_kind: "city_delivery" },
+      option: {
+        tariff_kind: "flat",
+        tariff_params: { price: 150, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
+        form_defaults: { deliveryLocationId: DEPOT },
+      },
+      created_by_tg_id: 100,
+    });
+  });
+
+  it("does not let a default point be a disabled one", async () => {
+    const queries = useDb([CLIENT_ROW, SLOTS]);
+    const option = { tariffKind: "flat", price: "150", deliveryLocationId: "66666666-6666-4666-8666-666666666666" };
+    expect(await actions.addClientService(initData(), CLIENT_ID, service({ option }))).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { "option.deliveryLocationId": "invalid" },
+    });
+    expect(queries).toHaveLength(2);
+  });
+
+  it("writes nothing when a field is wrong", async () => {
+    const queries = useDb([CLIENT_ROW, SLOTS]);
+    expect(await actions.addClientService(initData(), CLIENT_ID, service({ name: "" }))).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { name: "required" },
+    });
+    expect(queries).toHaveLength(2);
+  });
+
+  it("answers not_found when the client is gone", async () => {
+    useDb([ok(null)]);
+    expect(await actions.addClientService(initData(), CLIENT_ID, service())).toEqual({ status: "error", code: "not_found" });
+    useDb([CLIENT_ROW, SLOTS, { data: null, error: { code: "P0001", message: "client_not_found" } }]);
+    expect(await actions.addClientService(initData(), CLIENT_ID, service())).toEqual({ status: "error", code: "not_found" });
+  });
+});
+
 describe("leads", () => {
   const row = {
     ...LEAD_ROW,

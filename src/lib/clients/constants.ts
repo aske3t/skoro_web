@@ -6,6 +6,8 @@ export const CLIENT_NAME_MAX = COMPANY_NAME_MAX;
 export const CONTACT_NAME_MAX = NAME_MAX;
 export const LOCATION_NAME_MAX = 200;
 export const LOCATION_NOTE_MAX = 1000;
+/** Название услуги клиента: `service_options.name` (check 1–200). */
+export const SERVICE_NAME_MAX = 200;
 
 export const CLIENT_PAYMENT_METHODS = ["invoice", "cash"] as const;
 export const TARIFF_KINDS = ["slot_table", "flat"] as const;

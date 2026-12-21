@@ -36,8 +36,24 @@ export type NewClientState = {
     prices: Record<string, string>;
     locationPrices: Record<string, Record<string, string>>;
     pickupLocationId: string;
+    /** Выкуп (ADR-0008 §4): комиссия и лимит, оба или ни одного. */
+    buyoutFee: string;
+    buyoutLimit: string;
+    /** «Куда» по умолчанию — у услуги «Забор»; в форме нового клиента не показывается. */
+    deliveryLocationId: string;
   };
 };
+
+export const emptyOption = (): NewClientState["option"] => ({
+  tariffKind: "slot_table",
+  price: "",
+  prices: {},
+  locationPrices: {},
+  pickupLocationId: "",
+  buyoutFee: "",
+  buyoutLimit: "",
+  deliveryLocationId: "",
+});
 
 /** Из заявки подставляется первый контакт: имя, телефон, email (ADR-0007). */
 export const newContact = (lead?: LeadDraft | null): ContactForm => ({
@@ -66,7 +82,7 @@ export function initialState(lead: LeadDraft | null): NewClientState {
     client: { type: "company", name: "", ico: "", email: "", phone: "", defaultPaymentMethod: "invoice" },
     contacts: [newContact(lead)],
     locations: [],
-    option: { tariffKind: "slot_table", price: "", prices: {}, locationPrices: {}, pickupLocationId: "" },
+    option: emptyOption(),
   };
 }
 

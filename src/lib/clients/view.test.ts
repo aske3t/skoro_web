@@ -46,6 +46,17 @@ describe("describeTariff", () => {
       valid: true,
       lines: [{ label: "Любое время", price: 99, base: false }],
       byLocation: [],
+      buyout: null,
+    });
+  });
+
+  it("shows the buyout fee and limit of any tariff kind", () => {
+    const extras = { buyoutFee: 50, buyoutLimit: 3000 };
+    expect(describeTariff("flat", { price: 99, extras }, slots, [])).toMatchObject({ buyout: { fee: 50, limit: 3000 } });
+    expect(describeTariff("slot_table", { default: { day: 1 }, extras }, slots, [])).toMatchObject({
+      valid: true,
+      lines: [{ label: "День", price: 1, base: false }],
+      buyout: { fee: 50, limit: 3000 },
     });
   });
 

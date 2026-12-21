@@ -100,3 +100,58 @@ it.each([undefined, null, "flat", {}, { tariffKind: "per_km" }, { tariffKind: "f
     expect(parseOption(raw, refs).ok).toBe(false);
   },
 );
+
+describe("buyout (ADR-0008 §4)", () => {
+  const buyout = { buyoutFee: "50", buyoutLimit: "3 000" };
+
+  it("goes to tariff_params.extras for any tariff kind", () => {
+    const flat = parseOption({ tariffKind: "flat", price: "200", ...buyout }, refs);
+    expect(flat).toEqual({
+      ok: true,
+      option: {
+        tariffKind: "flat",
+        tariffParams: { price: 200, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
+        formDefaults: {},
+      },
+    });
+    const slots = table(buyout);
+    expect(slots).toMatchObject({ ok: true, option: { tariffParams: { extras: { buyoutFee: 50, buyoutLimit: 3000 } } } });
+    const quote = quoteTariff("flat", flat.ok && flat.option.tariffParams, { slotSlug: "express", locationId: null, buyout: true }, {
+      optionName: "Забор",
+      slots: [],
+    });
+    expect(quote).toMatchObject({ ok: true, quote: { total: 250 } });
+  });
+
+  it("has no extras when both fields are empty", () => {
+    const result = table({ buyoutFee: " ", buyoutLimit: "" });
+    expect(result.ok && "extras" in result.option.tariffParams).toBe(false);
+  });
+
+  it("requires the fee and the limit together", () => {
+    expect(table({ buyoutFee: "50" })).toEqual({ ok: false, fieldErrors: { buyoutLimit: "required" } });
+    expect(table({ buyoutLimit: "3000" })).toEqual({ ok: false, fieldErrors: { buyoutFee: "required" } });
+  });
+
+  it("accepts a free buyout but not a zero limit", () => {
+    expect(table({ buyoutFee: "0", buyoutLimit: "3000" })).toMatchObject({ ok: true });
+    expect(table({ buyoutFee: "50", buyoutLimit: "0" })).toEqual({ ok: false, fieldErrors: { buyoutLimit: "invalid" } });
+    expect(table({ buyoutFee: "много", buyoutLimit: "3000" })).toEqual({ ok: false, fieldErrors: { buyoutFee: "invalid" } });
+  });
+});
+
+describe("delivery location (pickup service, ADR-0008 §8)", () => {
+  const D = "44444444-4444-4444-8444-444444444444";
+
+  it("goes to form_defaults when it is the client's drop-off point", () => {
+    const result = parseOption({ tariffKind: "flat", price: "200", deliveryLocationId: D }, refs, [D]);
+    expect(result).toMatchObject({ ok: true, option: { formDefaults: { deliveryLocationId: D } } });
+  });
+
+  it.each([A, "депо"])("rejects %j", (deliveryLocationId) => {
+    expect(parseOption({ tariffKind: "flat", price: "200", deliveryLocationId }, refs, [D])).toEqual({
+      ok: false,
+      fieldErrors: { deliveryLocationId: "invalid" },
+    });
+  });
+});

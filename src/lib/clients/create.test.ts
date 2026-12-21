@@ -137,6 +137,20 @@ describe("parseNewClient", () => {
     });
   });
 
+  it("lets «Куда» by default be a drop-off point of the form only", () => {
+    const depot = { id: DEPOT, name: "Депо", address: "Brno 5", isPickup: false, isDropoff: true };
+    const locations = [...form().locations, depot];
+    const toDepot = { ...form().option, deliveryLocationId: DEPOT };
+    expect(payloadOf(form({ locations, option: toDepot })).option.form_defaults).toEqual({
+      pickupLocationId: POINT,
+      deliveryLocationId: DEPOT,
+    });
+    expect(parseNewClient(form({ locations, option: { ...toDepot, deliveryLocationId: POINT } }), SLOTS)).toEqual({
+      ok: false,
+      fieldErrors: { "option.deliveryLocationId": "invalid" },
+    });
+  });
+
   it("requires a location to be a pickup point, a drop-off point or both", () => {
     const nothing = { ...form().locations[0], isPickup: false, isDropoff: false };
     const result = parseNewClient(form({ locations: [nothing], option: { tariffKind: "flat", price: "200" } }), SLOTS);

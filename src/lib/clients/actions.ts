@@ -9,9 +9,10 @@ import { announceNewClient, refreshLead } from "./announce.ts";
 import type { ClientFieldErrorCode, ClientFieldErrors } from "./constants.ts";
 import { buildCreatePayload, createErrorCode, parseNewClient, type NewClient } from "./create.ts";
 import { sendContactInvite } from "./invite.ts";
-import { listClients, loadClientCard, loadLeadStart, loadSlots, toLeadView } from "./queries.ts";
+import { listClients, loadClientCard, loadLeadStart, loadServiceStart, loadSlots, toLeadView } from "./queries.ts";
+import { buildServicePayload, parseNewService, serviceErrorCode } from "./service.ts";
 import { isUuid, parseLeadStart } from "./start-param.ts";
-import type { ClientCardData, ClientListItem, LeadDraft, LeadView, SlotView } from "./view.ts";
+import type { ClientCardData, ClientListItem, LeadDraft, LeadView, ServiceLocationView, SlotView } from "./view.ts";
 import { withAdmin, type AdminError } from "./with-admin.ts";
 
 // Server Actions админки клиентов (ADR-0007 §2). Каждый доступен любому запросу из интернета,
@@ -143,6 +144,48 @@ export async function createClient(initData: string, raw: unknown): Promise<Crea
     );
     return { status: "ok", clientId: data.id };
   });
+}
+
+export type NewServiceFormState =
+  | { status: "ok"; clientName: string; slots: SlotView[]; locations: ServiceLocationView[] }
+  | AdminError;
+
+/** Что нужно форме «➕ Услуга» (ADR-0008 §8). */
+export async function loadNewServiceForm(initData: string, clientId: string): Promise<NewServiceFormState> {
+  return withAdmin<Exclude<NewServiceFormState, AdminError>>(initData, "load new service form", async (db) => {
+    const start = isUuid(clientId) ? await loadServiceStart(db, clientId) : null;
+    if (!start) return { status: "error", code: "not_found" };
+    return { status: "ok", clientName: start.clientName, slots: await loadSlots(db), locations: start.locations };
+  });
+}
+
+export type AddServiceState = { status: "ok" } | (AdminError & { fieldErrors?: ClientFieldErrors });
+
+/**
+ * Услуга клиента — уникальная опция со своим названием и тарифом, атомарно функцией БД.
+ * Повтор той же формы (тот же `id`) функция узнаёт сама и второй услуги не создаёт.
+ */
+export async function addClientService(initData: string, clientId: string, raw: unknown): Promise<AddServiceState> {
+  return withAdmin<{ status: "ok" }, Exclude<AddServiceState, { status: "ok" }>>(
+    initData,
+    "add client service",
+    async (db, admin) => {
+      const start = isUuid(clientId) ? await loadServiceStart(db, clientId) : null;
+      if (!start) return { status: "error", code: "not_found" };
+
+      const slots = await loadSlots(db);
+      const parsed = parseNewService(raw, slots.map((slot) => slot.slug), start.locations);
+      if (!parsed.ok) return { status: "error", code: "validation", fieldErrors: parsed.fieldErrors };
+
+      const added = await db.rpc("admin_add_client_service", { p: buildServicePayload(clientId, parsed.data, admin) });
+      if (added.error) {
+        const code = serviceErrorCode(added.error);
+        if (code === "server_error") throw added.error;
+        return { status: "error", code };
+      }
+      return { status: "ok" };
+    },
+  );
 }
 
 export type LeadListState = { status: "ok"; leads: LeadView[] } | AdminError;

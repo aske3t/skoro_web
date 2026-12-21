@@ -75,6 +75,7 @@ describe("loadClientCard", () => {
       name: "Доставка по городу",
       active: true,
       pickup: "Магазин",
+      delivery: null,
       tariff: {
         valid: true,
         lines: [
@@ -82,8 +83,22 @@ describe("loadClientCard", () => {
           { label: "Вечер", price: 200, base: true },
         ],
         byLocation: [{ location: "Магазин", lines: [{ label: "Вечер", price: 180, base: false }] }],
+        buyout: null,
       },
     });
+  });
+
+  it("names the default «Куда» of a pickup service and hides an unknown one", async () => {
+    const option = (deliveryLocationId: string) => ({
+      ...ROW.client_options[0],
+      form_defaults: { deliveryLocationId },
+    });
+    const { db } = fakeSupabase([ok({ ...ROW, client_options: [option(SHOP), option("чужая")] }), ok(SLOTS)]);
+    const card = await loadClientCard(db, CLIENT_ID);
+    expect(card?.options.map((o) => [o.pickup, o.delivery])).toEqual([
+      [null, "Магазин"],
+      [null, null],
+    ]);
   });
 
   it("marks a broken tariff and hides an unknown pickup location", async () => {

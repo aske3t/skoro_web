@@ -982,6 +982,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_add_client_service: { Args: { p: Json }; Returns: string }
       admin_create_client: { Args: { p: Json }; Returns: string }
       create_option_order: {
         Args: {

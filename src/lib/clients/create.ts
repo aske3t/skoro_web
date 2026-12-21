@@ -18,14 +18,18 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 export function parseNewClient(raw: unknown, slotSlugs: readonly string[]): ParsedNewClient {
   const input = asRecord(raw);
   // Своя цена и «Откуда по умолчанию» — только у точек забора: пункт приёма в «Откуда» не выбрать (P-56).
-  const locationIds = (Array.isArray(input.locations) ? input.locations : [])
-    .map(asRecord)
-    .filter((location) => location.isPickup !== false)
-    .map((location) => location.id)
-    .filter((id): id is string => typeof id === "string");
+  // «Куда по умолчанию» — только пункт приёма.
+  const locations = (Array.isArray(input.locations) ? input.locations : []).map(asRecord);
+  const idsWhere = (fits: (location: Record<string, unknown>) => boolean) =>
+    locations
+      .filter(fits)
+      .map((location) => location.id)
+      .filter((id): id is string => typeof id === "string");
+  const locationIds = idsWhere((location) => location.isPickup !== false);
+  const dropoffIds = idsWhere((location) => location.isDropoff === true);
 
   const main = newClientSchema.safeParse(raw);
-  const option = parseOption(input.option, { slotSlugs, locationIds });
+  const option = parseOption(input.option, { slotSlugs, locationIds }, dropoffIds);
   if (main.success && option.ok) return { ok: true, data: { ...main.data, option: option.option } };
   return {
     ok: false,

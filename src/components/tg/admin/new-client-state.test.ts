@@ -27,6 +27,10 @@ describe("new client form state", () => {
     expect(withoutLocation(filled, b.id).option.pickupLocationId).toBe(a.id);
   });
 
+  it("starts the tariff without a buyout and without a default «Куда»", () => {
+    expect(initialState(null).option).toMatchObject({ buyoutFee: "", buyoutLimit: "", deliveryLocationId: "" });
+  });
+
   it("starts a new location as a pickup point", () => {
     expect(newLocation()).toMatchObject({ isPickup: true, isDropoff: false });
   });

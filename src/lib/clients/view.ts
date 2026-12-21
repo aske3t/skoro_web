@@ -42,7 +42,13 @@ export type TariffLine = {
 };
 
 export type TariffView =
-  | { valid: true; lines: TariffLine[]; byLocation: { location: string; lines: TariffLine[] }[] }
+  | {
+      valid: true;
+      lines: TariffLine[];
+      byLocation: { location: string; lines: TariffLine[] }[];
+      /** Комиссия и лимит выкупа (ADR-0008 §4); `null` — выкупа нет. */
+      buyout: { fee: number; limit: number } | null;
+    }
   | { valid: false };
 
 export type OptionView = {
@@ -52,6 +58,8 @@ export type OptionView = {
   tariff: TariffView;
   /** Точка или адрес забора по умолчанию. */
   pickup: string | null;
+  /** Пункт приёма «Куда» по умолчанию — у услуги «Забор». */
+  delivery: string | null;
 };
 
 export type ClientCardData = {
@@ -67,6 +75,9 @@ export type ClientCardData = {
   locations: LocationView[];
   options: OptionView[];
 };
+
+/** Включённая точка клиента для формы услуги: своя цена и «по умолчанию» (ADR-0008 §8). */
+export type ServiceLocationView = { id: string; name: string; isPickup: boolean; isDropoff: boolean };
 
 /** Слот каталога: поле цены в тарифе. */
 export type SlotView = { slug: string; label: string; basePrice: number };

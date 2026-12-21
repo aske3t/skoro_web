@@ -1,4 +1,4 @@
-import { isTariffValid } from "../pricing/tariffs/index.ts";
+import { isTariffValid, tariffExtras } from "../pricing/tariffs/index.ts";
 import type { TariffLine, TariffView } from "./view.ts";
 
 type Slot = { slug: string; label: string; base_price: number };
@@ -17,10 +17,11 @@ export function describeTariff(
 ): TariffView {
   const refs = { slotSlugs: slots.map((s) => s.slug), locationIds: locations.map((l) => l.id) };
   if (!isTariffValid(kind, params, refs)) return { valid: false };
+  const buyout = tariffExtras(kind, params)?.buyout ?? null;
 
   if (kind === "flat") {
     const { price } = params as { price: number };
-    return { valid: true, lines: [{ label: "Любое время", price, base: false }], byLocation: [] };
+    return { valid: true, lines: [{ label: "Любое время", price, base: false }], byLocation: [], buyout };
   }
 
   const table = params as { default: PriceTable; byLocation?: Record<string, PriceTable> };
@@ -35,5 +36,5 @@ export function describeTariff(
       .map((slot): TariffLine => ({ label: slot.label, price: own[slot.slug], base: false }));
     return ownLines.length > 0 ? [{ location: location.name, lines: ownLines }] : [];
   });
-  return { valid: true, lines, byLocation };
+  return { valid: true, lines, byLocation, buyout };
 }

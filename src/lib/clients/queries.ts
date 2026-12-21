@@ -1,7 +1,7 @@
 import type { AdminClient } from "../supabase/admin.ts";
 import type { QuestionLead } from "../leads/question-leads.ts";
 import { describeTariff } from "./tariff-view.ts";
-import type { ClientCardData, ClientListItem, LeadDraft, LeadView, SlotView } from "./view.ts";
+import type { ClientCardData, ClientListItem, LeadDraft, LeadView, ServiceLocationView, SlotView } from "./view.ts";
 
 // Чтение для админки. Вызывается только из withAdmin. Колонки перечислены явно: хэши приглашений
 // и Telegram id в ответы страницам не попадают.
@@ -13,6 +13,13 @@ export async function listClients(db: AdminClient): Promise<ClientListItem[]> {
     .order("name");
   if (error) throw error;
   return data.map(({ client_contacts, ...client }) => ({ ...client, contacts: client_contacts.length }));
+}
+
+/** Пункт приёма «Куда» по умолчанию (услуга «Забор»). Чужие и битые значения не показываются. */
+function deliveryOf(defaults: unknown, locations: readonly { id: string; name: string }[]): string | null {
+  if (!defaults || typeof defaults !== "object") return null;
+  const { deliveryLocationId } = defaults as Record<string, unknown>;
+  return locations.find((location) => location.id === deliveryLocationId)?.name ?? null;
 }
 
 /** Точка забора по умолчанию: точка клиента или адрес. Чужие и битые значения не показываются. */
@@ -83,6 +90,7 @@ export async function loadClientCard(db: AdminClient, clientId: string, now = ne
       active: option.active,
       tariff: describeTariff(option.tariff_kind, option.tariff_params, slots.data, row.client_locations),
       pickup: pickupOf(option.form_defaults, row.client_locations),
+      delivery: deliveryOf(option.form_defaults, row.client_locations),
     })),
   };
 }
@@ -128,6 +136,27 @@ type ClientRow = {
 };
 
 /** Слоты из БД: поля цен формы и проверка тарифа. Без них тариф не заполнить. */
+export type ServiceStart = { clientName: string; locations: ServiceLocationView[] };
+
+/** Для «➕ Услуга»: имя клиента и его включённые точки; `null` — клиента нет. */
+export async function loadServiceStart(db: AdminClient, clientId: string): Promise<ServiceStart | null> {
+  const { data, error } = await db
+    .from("clients")
+    .select("name, client_locations(id, name, is_pickup, is_dropoff, active)")
+    .eq("id", clientId)
+    .order("created_at", { referencedTable: "client_locations" })
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return {
+    clientName: data.name,
+    // Отключённая точка в форме заказа не появится — и в «по умолчанию» её не выбрать.
+    locations: data.client_locations
+      .filter((location) => location.active)
+      .map((location) => ({ id: location.id, name: location.name, isPickup: location.is_pickup, isDropoff: location.is_dropoff })),
+  };
+}
+
 export async function loadSlots(db: AdminClient): Promise<SlotView[]> {
   const { data, error } = await db.from("delivery_slots").select("slug, label, base_price").order("display_order");
   if (error) throw error;
