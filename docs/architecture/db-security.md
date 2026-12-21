@@ -220,3 +220,27 @@ where n.nspname = 'public';
   ```
 
   Ожидается `true` только у `service_role`.
+
+## 14. Правка точки: миграция `20261221200000_location_edit` (шаг 4, P-56, P-60)
+
+> **Статус на 2026-12-21: написана, к удалённой БД не применена.** Проверена агентом на PGlite во временной папке (заглушки таблиц и ролей): чужая правка → `conflict`, чужая точка → `location_not_found`, снятый забор чистит только услуги без своих ролей точек, права ниже. В репозитории проверки нет — шаг 4а.
+
+| Объект | anon, authenticated | service_role |
+|---|---|---|
+| `admin_update_location(jsonb)` (`security definer`, `search_path = ''`) | нет `execute` | `execute` |
+
+- **[Факт]** Новых таблиц, колонок, политик и прав на таблицы нет. Функция меняет одну строку `client_locations` (только точку этого клиента: `id` и `client_id`) и, при снятом типе, `tariff_params` / `form_defaults` его `client_options` без ключа `form_defaults.points`.
+- **[Факт]** Граница доступа — сервер, как у §9 и §13: вызывает только `service_role` из Server Action внутри `withAdmin`; значения проверяет `lib/clients/location.ts` схемой точки.
+- **[Факт]** Защита от одновременной правки: строка блокируется `for update`, `updated_at` из формы сверяется через `is distinct from` — без него тоже `conflict`. Изменённым опциям обновляется `updated_at`.
+- **[Факт]** «➕ Точка» и «Отключить / Включить» — без функций: `insert` и `update … where updated_at = …` из Server Action (ADR-0007 §3).
+- **Проверка после применения** (SQL Editor):
+
+  ```sql
+  select r.rolname as role,
+         has_function_privilege(r.rolname, 'public.admin_update_location(jsonb)', 'execute') as can_update_location
+  from pg_roles r
+  where r.rolname in ('anon', 'authenticated', 'service_role')
+  order by 1;
+  ```
+
+  Ожидается `true` только у `service_role`.
