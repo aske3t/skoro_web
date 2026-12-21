@@ -16,6 +16,12 @@ describe("loadClientLocations", () => {
     expect(hasCall(queries[0], "eq", "client_id", "client-1")).toBe(true);
   });
 
+  it("skips disabled points: they are not offered and an order with one is refused", async () => {
+    const { db, queries } = fakeSupabase([ok([])]);
+    await loadClientLocations(db, "client-1");
+    expect(hasCall(queries[0], "eq", "active", true)).toBe(true);
+  });
+
   it("throws on a database error", async () => {
     await expect(loadClientLocations(fakeSupabase([fail()]).db, "client-1")).rejects.toBeTruthy();
   });
