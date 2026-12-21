@@ -130,6 +130,8 @@ describe("loadOrderView", () => {
       ],
       slotLabel: "За 3 часа",
       total: 170,
+      buyoutFee: null,
+      buyout: null,
       paymentMethod: "invoice",
       status: "in_progress",
       acceptedAt: "2026-11-05T13:05:00Z",
@@ -169,6 +171,30 @@ describe("loadOrderView", () => {
       { field: "deliveryAddress", label: "Куда", value: "Депо, Brno, Depo 5" },
     ]);
     expect(view?.toAddress).toBe("Brno, Depo 5");
+  });
+
+  it("reads the buyout from the snapshot and its fee from the price breakdown", async () => {
+    const view = await loadOrderView(
+      fakeSupabase([
+        ok(
+          row({
+            price: 220,
+            form_data: { ...formData, buyout: { amount: 1200, orderRef: "A-17" } },
+            price_breakdown: { breakdown: [{ label: "За 3 часа", amount: 170 }, { label: "Выкуп", amount: 50, kind: "buyout_fee" }] },
+          }),
+        ),
+      ]).db,
+      ORDER_ID,
+    );
+    expect(view).toMatchObject({ total: 220, buyoutFee: 50, buyout: { amount: 1200, orderRef: "A-17" } });
+    expect(view?.summary).toContainEqual({ field: "buyout", label: "💰 Выкуп", value: "1200 Kč, заказ №A-17" });
+  });
+
+  it("has no buyout fee in a broken or old price breakdown", async () => {
+    for (const price_breakdown of [null, { broken: true }, { breakdown: [{ label: "X", amount: 1 }] }]) {
+      const view = await loadOrderView(fakeSupabase([ok(row({ price_breakdown }))]).db, ORDER_ID);
+      expect(view?.buyoutFee).toBeNull();
+    }
   });
 
   it("prefers the client's own option name", async () => {

@@ -11,10 +11,20 @@ import {
 } from "../../leads/schema.ts";
 import { composePhone } from "../../leads/phone-format.ts";
 import { formatPragueDateTime, parsePragueLocal } from "../../orders/prague-time.ts";
-import { CITY_DELIVERY_FIELDS, CITY_DELIVERY_LABELS, DELIVERY_MODES } from "./constants.ts";
-import type { FormKind, FormSummaryLine } from "./types.ts";
+import { BUYOUT_ORDER_REF_MAX, CITY_DELIVERY_FIELDS, CITY_DELIVERY_LABELS, DELIVERY_MODES } from "./constants.ts";
+import type { BuyoutValue, FormKind, FormSummaryLine } from "./types.ts";
 
 const UUID_INPUT_MAX = 64;
+const AMOUNT_INPUT_MAX = 32;
+/** «1200», «1 200», «1200,50». Три знака после запятой — скорее разделитель тысяч, чем haléře: ошибка. */
+const AMOUNT_RE = /^\d{1,6}(?:[.,]\d{1,2})?$/;
+
+function readAmount(text: string): number | null {
+  const compact = text.replace(/[\s\u00a0]/g, "");
+  if (!AMOUNT_RE.test(compact)) return null;
+  const amount = Number(compact.replace(",", "."));
+  return amount > 0 ? amount : null;
+}
 
 export type CityDeliveryValues = {
   pickupLocationId: string | null;
@@ -27,6 +37,7 @@ export type CityDeliveryValues = {
   /** `null` — как можно скорее. */
   deliveryAt: Date | null;
   comment: string | null;
+  buyout: BuyoutValue | null;
 };
 
 // Сообщения ошибок zod — это коды, тексты живут в компоненте. Правила полей — из lib/leads.
@@ -41,6 +52,10 @@ const schema = z
     deliveryMode: z.enum(DELIVERY_MODES, { error: "invalid" }).default("asap"),
     deliveryAt: optionalText(DELIVERY_AT_INPUT_MAX),
     comment: optionalText(MESSAGE_MAX),
+    // Галочка формы: «on», если отмечена; без галочки поля выкупа не читаются вовсе.
+    buyout: z.string().optional(),
+    buyoutAmount: z.string().max(AMOUNT_INPUT_MAX, { error: "invalid" }).optional(),
+    buyoutOrderRef: z.string().optional(),
   })
   .transform((form, ctx): CityDeliveryValues => {
     const fail = (path: string, message: FieldErrorCode) =>
@@ -70,6 +85,18 @@ const schema = z
       }
     }
 
+    let buyout: BuyoutValue | null = null;
+    if (form.buyout) {
+      const amountText = form.buyoutAmount?.trim() ?? "";
+      const amount = amountText ? readAmount(amountText) : null;
+      if (!amountText) fail("buyoutAmount", "required");
+      else if (amount === null) fail("buyoutAmount", "invalid");
+
+      const orderRef = form.buyoutOrderRef?.trim() || null;
+      if (orderRef && Array.from(orderRef).length > BUYOUT_ORDER_REF_MAX) fail("buyoutOrderRef", "too_long");
+      buyout = { amount: amount ?? 0, orderRef };
+    }
+
     return {
       pickupLocationId: form.pickupLocationId,
       // Выбрана точка — адрес берётся из неё, введённый текст не используется.
@@ -80,6 +107,7 @@ const schema = z
       recipientPhone,
       deliveryAt,
       comment: form.comment,
+      buyout,
     };
   });
 
@@ -95,6 +123,8 @@ const snapshotSchema = z
     recipientPhone: z.string().nullable(),
     deliveryAt: z.iso.datetime().nullable(),
     comment: z.string().nullable(),
+    // У снимков до ADR-0008 выкупа нет.
+    buyout: z.object({ amount: z.number(), orderRef: z.string().nullable() }).nullable().default(null),
   })
   .transform((s): CityDeliveryValues => ({ ...s, deliveryAt: s.deliveryAt ? new Date(s.deliveryAt) : null }));
 
@@ -102,13 +132,15 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
   fields: CITY_DELIVERY_FIELDS,
   schema,
   // Строго: опечатка в `form_defaults` не должна молча отключать фиксированную точку забора.
+  // «Куда» по умолчанию — пункт приёма клиента: так устроена услуга «Забор» (ADR-0008 §8).
   defaultsSchema: z.strictObject({
     pickupLocationId: z.uuid().optional(),
     pickupAddress: z.string().trim().min(1).max(ADDRESS_MAX).optional(),
+    deliveryLocationId: z.uuid().optional(),
   }),
 
   toTariffRequest(values, slotSlug) {
-    return { slotSlug, locationId: values.pickupLocationId };
+    return { slotSlug, locationId: values.pickupLocationId, buyout: values.buyout !== null };
   },
 
   summarize(values, context) {
@@ -135,6 +167,14 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
     if (values.comment) {
       lines.push({ field: "comment", label: labels.comment, value: values.comment });
     }
+    if (values.buyout) {
+      const { amount, orderRef } = values.buyout;
+      lines.push({
+        field: "buyout",
+        label: `💰 ${labels.buyout}`,
+        value: orderRef ? `${amount} Kč, заказ №${orderRef}` : `${amount} Kč`,
+      });
+    }
     return lines;
   },
 
@@ -157,6 +197,10 @@ export const cityDelivery: FormKind<CityDeliveryValues> = {
       recipientContact: [values.recipientName, values.recipientPhone].filter(Boolean).join(", ") || null,
       comment: values.comment,
     };
+  },
+
+  buyout(values) {
+    return values.buyout;
   },
 
   snapshot(values) {

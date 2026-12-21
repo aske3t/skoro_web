@@ -31,6 +31,7 @@ describe("city_delivery schema", () => {
       recipientPhone: null,
       deliveryAt: null,
       comment: null,
+      buyout: null,
     });
   });
 
@@ -128,11 +129,24 @@ describe("city_delivery schema", () => {
 describe("city_delivery tariff request", () => {
   it("passes the slot and the pickup location", () => {
     const values = valuesOf({ pickupLocationId: LOCATION, deliveryAddress: "Brno" });
-    expect(cityDelivery.toTariffRequest(values, "express")).toEqual({ slotSlug: "express", locationId: LOCATION });
+    expect(cityDelivery.toTariffRequest(values, "express")).toEqual({
+      slotSlug: "express",
+      locationId: LOCATION,
+      buyout: false,
+    });
   });
 
   it("has no location for a typed address", () => {
-    expect(cityDelivery.toTariffRequest(valuesOf(BASE), "slot_day")).toEqual({ slotSlug: "slot_day", locationId: null });
+    expect(cityDelivery.toTariffRequest(valuesOf(BASE), "slot_day")).toEqual({
+      slotSlug: "slot_day",
+      locationId: null,
+      buyout: false,
+    });
+  });
+
+  it("asks for the buyout fee when the buyout is checked", () => {
+    const values = valuesOf({ ...BASE, buyout: "on", buyoutAmount: "1200" });
+    expect(cityDelivery.toTariffRequest(values, "express")).toMatchObject({ buyout: true });
   });
 });
 
@@ -220,6 +234,7 @@ describe("city_delivery order helpers", () => {
       recipientPhone: null,
       deliveryAt: "2026-07-15T10:00:00.000Z",
       comment: null,
+      buyout: null,
     });
   });
 
@@ -271,7 +286,64 @@ describe("city_delivery snapshot", () => {
   );
 });
 
+describe("city_delivery buyout (ADR-0008 §4)", () => {
+  it("reads the amount and the order number when checked", () => {
+    const values = valuesOf({ ...BASE, buyout: "on", buyoutAmount: " 1 200,50 ", buyoutOrderRef: " A-17 " });
+    expect(values.buyout).toEqual({ amount: 1200.5, orderRef: "A-17" });
+    expect(cityDelivery.buyout(values)).toEqual({ amount: 1200.5, orderRef: "A-17" });
+  });
+
+  it("has no order number unless given", () => {
+    expect(valuesOf({ ...BASE, buyout: "on", buyoutAmount: "300" }).buyout).toEqual({ amount: 300, orderRef: null });
+  });
+
+  it("ignores the buyout fields when unchecked", () => {
+    const values = valuesOf({ ...BASE, buyoutAmount: "abc", buyoutOrderRef: "A-17" });
+    expect(values.buyout).toBeNull();
+    expect(cityDelivery.buyout(values)).toBeNull();
+  });
+
+  it("requires the amount when checked", () => {
+    expect(errorsOf({ ...BASE, buyout: "on" })).toEqual({ buyoutAmount: "required" });
+  });
+
+  it.each(["0", "-5", "12abc", "1234567", "1,234"])("rejects the amount %s", (amount) => {
+    expect(errorsOf({ ...BASE, buyout: "on", buyoutAmount: amount })).toEqual({ buyoutAmount: "invalid" });
+  });
+
+  it("limits the order number", () => {
+    expect(errorsOf({ ...BASE, buyout: "on", buyoutAmount: "10", buyoutOrderRef: "x".repeat(101) })).toEqual({
+      buyoutOrderRef: "too_long",
+    });
+  });
+
+  it("shows the courier what to pay and for which order", () => {
+    const summary = (input: Record<string, unknown>) =>
+      cityDelivery.summarize(valuesOf({ ...BASE, buyout: "on", ...input }), { pickupLocationName: null });
+    expect(summary({ buyoutAmount: "1200", buyoutOrderRef: "A-17" })).toContainEqual({
+      field: "buyout",
+      label: "💰 Выкуп",
+      value: "1200 Kč, заказ №A-17",
+    });
+    expect(summary({ buyoutAmount: "1200" })).toContainEqual({ field: "buyout", label: "💰 Выкуп", value: "1200 Kč" });
+  });
+
+  it("round-trips through the snapshot and reads snapshots from before the buyout", () => {
+    const values = valuesOf({ ...BASE, buyout: "on", buyoutAmount: "1200", buyoutOrderRef: "A-17" });
+    expect(cityDelivery.fromSnapshot(JSON.parse(JSON.stringify(cityDelivery.snapshot(values))))).toEqual(values);
+
+    const { buyout, ...old } = JSON.parse(JSON.stringify(cityDelivery.snapshot(valuesOf(BASE))));
+    expect(buyout).toBeNull();
+    expect(cityDelivery.fromSnapshot(old)).toEqual(valuesOf(BASE));
+  });
+});
+
 describe("city_delivery defaults", () => {
+  it("accepts a drop-off point for «Куда», as in a pickup service", () => {
+    expect(cityDelivery.defaultsSchema.safeParse({ deliveryLocationId: DROPOFF }).success).toBe(true);
+    expect(cityDelivery.defaultsSchema.safeParse({ deliveryLocationId: "depot" }).success).toBe(false);
+  });
+
   it("accepts a fixed pickup point", () => {
     expect(cityDelivery.defaultsSchema.safeParse({ pickupLocationId: LOCATION }).success).toBe(true);
     expect(cityDelivery.defaultsSchema.safeParse({}).success).toBe(true);

@@ -1,3 +1,4 @@
+import type { BuyoutValue } from "../options/forms/index.ts";
 import { formatPragueDateTime } from "../orders/prague-time.ts";
 import type { OrderEvent } from "../orders/status.ts";
 import type { EmailLocale } from "./lead-taken.ts";
@@ -15,7 +16,11 @@ export type OrderStatusEmailInput = {
   toAddress: string | null;
   /** `null` — как можно скорее. */
   scheduledFor: string | null;
+  /** Цена услуги, комиссия за выкуп включена (ADR-0008 §4). */
   total: number;
+  buyoutFee: number | null;
+  /** Сумма выкупа — возмещение, не цена: отдельной строкой. */
+  buyout: BuyoutValue | null;
   paymentMethod: string;
 };
 
@@ -56,6 +61,10 @@ const TEMPLATES = {
     deliveryTime: "Čas doručení",
     deliveryAsap: "co nejdříve",
     price: "Cena",
+    priceWithFee: (total: number, fee: number) => `${total} Kč (z toho poplatek za výkup ${fee} Kč)`,
+    buyout: "Výkup k proplacení",
+    buyoutValue: (amount: number, orderRef: string | null) =>
+      orderRef ? `${amount} Kč, objednávka č. ${orderRef}` : `${amount} Kč`,
     payment: "Platba",
     paymentLabel: { invoice: "Fakturou", cash: "Hotově" } as Record<string, string>,
     support: "Dotazy a podpora",
@@ -82,7 +91,8 @@ export function buildOrderStatusEmail(
     [t.pickup, order.fromAddress ?? "—"],
     [t.delivery, order.toAddress ?? "—"],
     [t.deliveryTime, order.scheduledFor ? formatPragueDateTime(new Date(order.scheduledFor)) : t.deliveryAsap],
-    [t.price, `${order.total} Kč`],
+    [t.price, order.buyoutFee === null ? `${order.total} Kč` : t.priceWithFee(order.total, order.buyoutFee)],
+    ...(order.buyout ? [[t.buyout, t.buyoutValue(order.buyout.amount, order.buyout.orderRef)] as [string, string]] : []),
     [t.payment, t.paymentLabel[order.paymentMethod] ?? order.paymentMethod],
   ];
 

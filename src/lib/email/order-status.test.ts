@@ -9,6 +9,8 @@ const ORDER: OrderStatusEmailInput = {
   toAddress: "Česká 5 <b>, Brno",
   scheduledFor: null,
   total: 220,
+  buyoutFee: null,
+  buyout: null,
   paymentMethod: "invoice",
 };
 
@@ -33,6 +35,19 @@ describe("buildOrderStatusEmail", () => {
     expect(text).toContain("Cena: 220 Kč");
     expect(text).toContain("Platba: Fakturou");
     expect(text).toContain("+420 795 402 571");
+  });
+
+  it("shows the buyout fee inside the price and the buyout amount apart from it", () => {
+    const { text } = buildOrderStatusEmail(
+      { ...ORDER, total: 270, buyoutFee: 50, buyout: { amount: 1200, orderRef: "A-17" } },
+      "accepted",
+    );
+    expect(text).toContain("Cena: 270 Kč (z toho poplatek za výkup 50 Kč)");
+    expect(text).toContain("Výkup k proplacení: 1200 Kč, objednávka č. A-17");
+
+    const plain = buildOrderStatusEmail(ORDER, "accepted").text;
+    expect(plain).not.toContain("výkup");
+    expect(plain).not.toContain("Výkup");
   });
 
   it("shows a chosen time in Prague time", () => {

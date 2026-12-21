@@ -49,6 +49,11 @@ function clip(value: string): string {
   return chars.length > VALUE_MAX ? `${chars.slice(0, VALUE_MAX).join("")}…` : value;
 }
 
+/** Цена с комиссией за выкуп раскладывается: курьеру и админу видно, за что сумма (ADR-0008 §4). */
+function priceText({ total, buyoutFee }: Pick<PlacedOrder, "total" | "buyoutFee">): string {
+  return buyoutFee === null ? `${total} Kč` : `${total} Kč (доставка ${total - buyoutFee} + выкуп ${buyoutFee})`;
+}
+
 /** `notes` — готовый HTML (вызывающий экранирует сам), дописывается под карточкой. */
 export function formatOrderCard(order: PlacedOrder, notes: string[] = []): string {
   const phone = order.contactPhone
@@ -59,7 +64,7 @@ export function formatOrderCard(order: PlacedOrder, notes: string[] = []): strin
     `Клиент: ${escapeHtml(order.clientName)}`,
     `Контакт: ${escapeHtml(order.contactName)}${phone}`,
     ...order.summary.map((line) => `${escapeHtml(line.label)}: ${escapeHtml(clip(line.value))}`),
-    `Слот: ${escapeHtml(order.slotLabel)} · Цена: ${order.total} Kč`,
+    `Слот: ${escapeHtml(order.slotLabel)} · Цена: ${priceText(order)}`,
     `Оплата: ${escapeHtml(PAYMENT_LABEL[order.paymentMethod] ?? order.paymentMethod)}`,
     `ID: ${order.id}`,
   ].join("\n");

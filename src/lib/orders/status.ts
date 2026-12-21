@@ -1,8 +1,13 @@
 import { z } from "zod";
 import type { Database, Json } from "@/types/database";
-import { getFormKind, type FormSummaryContext, type FormSummaryLine } from "../options/forms/index.ts";
+import {
+  getFormKind,
+  type BuyoutValue,
+  type FormSummaryContext,
+  type FormSummaryLine,
+} from "../options/forms/index.ts";
 import type { AdminClient } from "../supabase/admin.ts";
-import type { PlacedOrder } from "./place-order.ts";
+import { buyoutFeeOf, type PlacedOrder } from "./place-order.ts";
 
 // Статусы заказа и переходы (ADR-0005 §4). Значения order_status не меняются; каждый переход —
 // условный update «из ожидаемого статуса», поэтому повтор нажатия или гонка двух админов дают
@@ -130,7 +135,7 @@ export type OrderView = PlacedOrder & {
 export type OrderDecline = { courierTgId: number; courierName: string; reason: string | null; createdAt: string };
 
 const VIEW_COLUMNS =
-  "id, number, status, price, form_data, from_address, to_address, scheduled_for, accepted_at, delivered_at, cancelled_at, cancelled_by, " +
+  "id, number, status, price, price_breakdown, form_data, from_address, to_address, scheduled_for, accepted_at, delivered_at, cancelled_at, cancelled_by, " +
   "handled_by_name, accepted_by_tg_id, accepted_by_name, escalated_at, tg_chat_id, tg_message_id, " +
   "clients(name), client_contacts(name, phone, email, telegram_user_id), " +
   "client_options(custom_name, service_options(name, form_kind)), " +
@@ -141,6 +146,7 @@ type ViewRow = {
   number: number | null;
   status: OrderStatus;
   price: number | null;
+  price_breakdown: Json | null;
   form_data: Json | null;
   from_address: string | null;
   to_address: string | null;
@@ -171,18 +177,38 @@ const snapshotExtras = z.object({
   paymentMethod: z.string().nullable().catch(null),
 });
 
+// Разбивка цены нужна только ради комиссии за выкуп; битая или старая — значит, комиссии нет.
+const breakdownSchema = z
+  .object({ breakdown: z.array(z.object({ amount: z.number(), kind: z.string().optional() })) })
+  .nullable()
+  .catch(null);
+
+function buyoutFeeOfRow(row: ViewRow): number | null {
+  const parsed = breakdownSchema.parse(row.price_breakdown);
+  return parsed ? buyoutFeeOf(parsed) : null;
+}
+
 const pointName = (location: { name: string; address: string } | null) =>
   location ? `${location.name}, ${location.address}` : null;
 
-/** Сводка из снимка формы; если вид формы неизвестен или снимок не читается — из колонок заказа. */
-function summaryOf(row: ViewRow, formKind: string | undefined, context: FormSummaryContext): FormSummaryLine[] {
+/** Сводка и выкуп из снимка формы; если вид формы неизвестен или снимок не читается — из колонок заказа. */
+function formOf(
+  row: ViewRow,
+  formKind: string | undefined,
+  context: FormSummaryContext,
+): { summary: FormSummaryLine[]; buyout: BuyoutValue | null } {
   const form = formKind ? getFormKind(formKind) : null;
   const values = form?.fromSnapshot(row.form_data);
-  if (form && values !== null && values !== undefined) return form.summarize(values, context);
-  return [
-    { field: "pickup", label: "Откуда", value: row.from_address ?? "—" },
-    { field: "deliveryAddress", label: "Куда", value: row.to_address ?? "—" },
-  ];
+  if (form && values !== null && values !== undefined) {
+    return { summary: form.summarize(values, context), buyout: form.buyout(values) };
+  }
+  return {
+    summary: [
+      { field: "pickup", label: "Откуда", value: row.from_address ?? "—" },
+      { field: "deliveryAddress", label: "Куда", value: row.to_address ?? "—" },
+    ],
+    buyout: null,
+  };
 }
 
 export async function loadOrderView(db: AdminClient, orderId: string): Promise<OrderView | null> {
@@ -195,6 +221,10 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     ? extras.data
     : { pickupLocation: null, deliveryLocation: null, slot: null, paymentMethod: null };
   const option = data.client_options;
+  const { summary, buyout } = formOf(data, option?.service_options?.form_kind, {
+    pickupLocationName: pointName(pickupLocation),
+    deliveryLocationName: pointName(deliveryLocation),
+  });
 
   return {
     id: data.id,
@@ -203,12 +233,11 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     clientName: data.clients?.name ?? "—",
     contactName: data.client_contacts?.name ?? "—",
     contactPhone: data.client_contacts?.phone ?? null,
-    summary: summaryOf(data, option?.service_options?.form_kind, {
-      pickupLocationName: pointName(pickupLocation),
-      deliveryLocationName: pointName(deliveryLocation),
-    }),
+    summary,
     slotLabel: slot?.label ?? "—",
     total: data.price ?? 0,
+    buyoutFee: buyoutFeeOfRow(data),
+    buyout,
     paymentMethod: paymentMethod ?? "—",
     status: data.status,
     acceptedAt: data.accepted_at,

@@ -13,7 +13,7 @@ import { AddressInput } from "@/components/sections/AddressInput";
 import { PhoneInput } from "@/components/sections/PhoneInput";
 import { PhotoField } from "@/components/sections/PhotoField";
 import { MESSAGE_MAX, NAME_MAX } from "@/lib/leads/constants";
-import { CITY_DELIVERY_LABELS as LABEL } from "@/lib/options/forms/constants";
+import { BUYOUT_ORDER_REF_MAX, CITY_DELIVERY_LABELS as LABEL } from "@/lib/options/forms/constants";
 
 // Форма «Доставка по городу» в Mini App. Карточка формы — светлая, как форма заявки на сайте:
 // поля сайта (адрес, телефон, фото) нарисованы в её цветах. Фон и заголовок — из темы Telegram.
@@ -29,6 +29,9 @@ const FIELD_ORDER = [
   "deliveryAt",
   "recipientName",
   "recipientPhone",
+  "buyout",
+  "buyoutAmount",
+  "buyoutOrderRef",
   "comment",
   "photo",
 ];
@@ -55,6 +58,7 @@ const REQUIRED_TEXT: Record<string, string> = {
   deliveryLocationId: "Выберите, куда доставить.",
   deliveryAddress: "Укажите, куда доставить.",
   deliveryAt: "Укажите дату и время.",
+  buyoutAmount: "Укажите, сколько заплатить в точке.",
 };
 
 const INVALID_TEXT: Record<string, string> = {
@@ -62,6 +66,8 @@ const INVALID_TEXT: Record<string, string> = {
   deliveryLocationId: "Этот пункт недоступен или совпадает с местом забора: выберите другой.",
   recipientPhone: "Проверьте номер: например, +420 777 123 456.",
   photo: "Подходят только фото JPG, PNG или WebP.",
+  buyout: "Выкуп для этой услуги недоступен: снимите галочку.",
+  buyoutAmount: "Сумма — числом больше нуля, например 1200 или 1200,50.",
 };
 
 const FORM_ERROR_TEXT: Record<string, string> = {
@@ -88,6 +94,14 @@ function errorText(field: string, code: string): string {
   return FIELD_ERROR_TEXT[code] ?? FIELD_ERROR_TEXT.invalid;
 }
 
+/** Сумма выкупа как на сервере (city-delivery.ts): «1 200», «1200,50»; `null` — не число или не больше нуля. */
+function readAmount(text: string): number | null {
+  const compact = text.replace(/[\s\u00a0]/g, "");
+  if (!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(compact)) return null;
+  const amount = Number(compact.replace(",", "."));
+  return amount > 0 ? amount : null;
+}
+
 /** «2026-11-10T14:30» → «10.11.2026, 14:30». Время уже пражское: в форме его так и вводят. */
 function formatLocal(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
@@ -107,7 +121,9 @@ function initialPickup(points: Point[], defaults: OrderFormData["defaults"]): st
  * Пункт приёма (своз, P-56) подставляется, только если он один, а точек забора нет: у клиента,
  * который и развозит, и свозит, «Куда» каждый раз разное — пусть выберет сам.
  */
-function initialDelivery(pickups: Point[], dropoffs: Point[]): string | null {
+function initialDelivery(pickups: Point[], dropoffs: Point[], defaults: OrderFormData["defaults"]): string | null {
+  // Услуга «Забор»: «Куда» — пункт приёма клиента, заданный в админке.
+  if (defaults.deliveryLocationId) return defaults.deliveryLocationId;
   if (dropoffs.length === 0) return OTHER_ADDRESS;
   if (dropoffs.length === 1 && pickups.length === 0) return dropoffs[0].id;
   return null;
@@ -130,7 +146,8 @@ export function CityDeliveryOrder({
   const formRef = useRef<HTMLFormElement>(null);
   const [step, setStep] = useState<"form" | "summary">("form");
   const [pickup, setPickup] = useState<string | null>(() => initialPickup(pickups, defaults));
-  const [delivery, setDelivery] = useState<string | null>(() => initialDelivery(pickups, dropoffs));
+  const [delivery, setDelivery] = useState<string | null>(() => initialDelivery(pickups, dropoffs, defaults));
+  const [buyout, setBuyout] = useState(false);
   const [mode, setMode] = useState<"asap" | "at">("asap");
   const [at, setAt] = useState("");
   const [price, setPrice] = useState<PriceStatus>({ status: "idle" });
@@ -156,6 +173,7 @@ export function CityDeliveryOrder({
           deliveryMode: mode,
           deliveryAt: at,
           pickupLocationId,
+          buyout,
         });
         if (requestId === requestRef.current) setPrice(result);
       } catch {
@@ -163,7 +181,7 @@ export function CityDeliveryOrder({
       }
     }, PREVIEW_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [mode, at, pickupLocationId, initData, clientOptionId]);
+  }, [mode, at, pickupLocationId, buyout, initData, clientOptionId]);
 
   function clearErrors(...fields: string[]) {
     setErrors((prev) => {
@@ -197,6 +215,12 @@ export function CityDeliveryOrder({
     else if (delivery === OTHER_ADDRESS && !get("deliveryAddress")) missing.deliveryAddress = "required";
     else if (delivery !== OTHER_ADDRESS && delivery === pickup) missing.deliveryLocationId = "same_point";
     if (mode === "at" && !at) missing.deliveryAt = "required";
+    const buyoutAmount = buyout ? readAmount(get("buyoutAmount")) : null;
+    if (buyout && form.buyout) {
+      if (!get("buyoutAmount")) missing.buyoutAmount = "required";
+      else if (buyoutAmount === null) missing.buyoutAmount = "invalid";
+      else if (buyoutAmount > form.buyout.limit) missing.buyoutAmount = "too_large";
+    }
     if (Object.keys(missing).length > 0) {
       setErrors(missing);
       focusFirst(missing);
@@ -220,13 +244,19 @@ export function CityDeliveryOrder({
     ] as const) {
       if (get(name)) lines.push([label, get(name)]);
     }
+    if (buyout && buyoutAmount !== null) {
+      const orderRef = get("buyoutOrderRef");
+      lines.push([LABEL.buyout, orderRef ? `${buyoutAmount} Kč, заказ №${orderRef}` : `${buyoutAmount} Kč`]);
+    }
     const photo = data.get("photo");
     if (photo instanceof File && photo.size > 0) lines.push([LABEL.photo, "приложено"]);
     lines.push(
       ["Оплата", PAYMENT_LABEL[form.paymentMethod] ?? form.paymentMethod],
       ["Слот", price.slotLabel],
-      ["Цена", `${price.total} Kč`],
+      ["Цена", priceText(price)],
     );
+    // Сумма выкупа — возмещение, а не цена услуги (ADR-0008 §4): отдельной строкой.
+    if (buyout && buyoutAmount !== null) lines.push(["К возмещению", `${buyoutAmount} Kč — сумма выкупа`]);
 
     setSummary(lines);
     setFormError(null);
@@ -292,6 +322,7 @@ export function CityDeliveryOrder({
         if (name === "pickupLocationId") clearErrors("pickupLocationId", "pickupAddress", "deliveryLocationId");
         else if (name === "deliveryLocationId") clearErrors("deliveryLocationId", "deliveryAddress");
         else if (name === "deliveryMode") clearErrors("deliveryAt");
+        else if (name === "buyout") clearErrors("buyout", "buyoutAmount", "buyoutOrderRef");
         else clearErrors(name);
       }}
       noValidate
@@ -385,6 +416,16 @@ export function CityDeliveryOrder({
           </Field>
         </div>
 
+        {form.buyout && (
+          <BuyoutFields
+            checked={buyout}
+            onChange={setBuyout}
+            limit={form.buyout.limit}
+            fee={form.buyout.fee}
+            errors={errors}
+          />
+        )}
+
         <Field label={LABEL.comment} htmlFor="comment" error={errorOf("comment")}>
           <textarea
             id="comment"
@@ -445,6 +486,87 @@ export function CityDeliveryOrder({
       </div>
     </form>
   );
+}
+
+/**
+ * Галочка «Выкуп» (ADR-0008 §4): видна, только если в тарифе клиента есть комиссия. Без галочки полей
+ * нет в форме вовсе, поэтому снятая галочка не отправляет сумму.
+ */
+function BuyoutFields({
+  checked,
+  onChange,
+  limit,
+  fee,
+  errors,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  limit: number;
+  fee: number;
+  errors: Record<string, string>;
+}) {
+  const amountError =
+    errors.buyoutAmount === "too_large"
+      ? `Не больше ${limit} Kč: это лимит выкупа для вашей компании.`
+      : errors.buyoutAmount && errorText("buyoutAmount", errors.buyoutAmount);
+  return (
+    <fieldset aria-describedby={errors.buyout ? "buyout-error" : undefined}>
+      <label
+        className={`flex cursor-pointer items-start gap-3 rounded-[4px] border px-3 py-3 transition has-[:focus-visible]:shadow-[0_0_0_2px_#925AF4] ${
+          checked ? "border-[#925AF4] bg-[#E3D8F2]" : "border-[#1D1425]/15"
+        }`}
+      >
+        <input
+          type="checkbox"
+          name="buyout"
+          value="on"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+          className="mt-1 shrink-0 accent-[#925AF4]"
+        />
+        <span className="min-w-0">
+          <span className="block text-base leading-snug">{LABEL.buyout}</span>
+          <span className="block text-[13px] text-[#1D1425]/70">
+            Курьер заплатит в точке «{LABEL.pickup}» до {limit} Kč. Комиссия {fee} Kč, сумму выкупа возместите отдельно.
+          </span>
+        </span>
+      </label>
+      {errors.buyout && <ErrorText id="buyout-error">{errorText("buyout", errors.buyout)}</ErrorText>}
+      {checked && (
+        <div className="mt-3 space-y-6">
+          <Field label={LABEL.buyoutAmount} htmlFor="buyoutAmount" required error={amountError || undefined}>
+            <input
+              id="buyoutAmount"
+              name="buyoutAmount"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              className={inputClass}
+              {...invalidProps(errors.buyoutAmount, "buyoutAmount")}
+            />
+          </Field>
+          <Field label={LABEL.buyoutOrderRef} htmlFor="buyoutOrderRef" error={errors.buyoutOrderRef && errorText("buyoutOrderRef", errors.buyoutOrderRef)}>
+            <input
+              id="buyoutOrderRef"
+              name="buyoutOrderRef"
+              type="text"
+              autoComplete="off"
+              maxLength={BUYOUT_ORDER_REF_MAX}
+              className={inputClass}
+              {...invalidProps(errors.buyoutOrderRef, "buyoutOrderRef")}
+            />
+          </Field>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+/** «270 Kč (доставка 220 + выкуп 50)»: комиссию клиент видит отдельно от доставки. */
+function priceText(price: Extract<PricePreviewState, { status: "ok" }>): string {
+  return price.buyoutFee === null
+    ? `${price.total} Kč`
+    : `${price.total} Kč (доставка ${price.total - price.buyoutFee} + выкуп ${price.buyoutFee})`;
 }
 
 /**
@@ -633,6 +755,11 @@ function PriceLine({ price }: { price: PriceStatus }) {
         <p className="text-[15px]">
           <span className="text-xl font-semibold">{price.total} Kč</span>
           <span className="text-[#1D1425]/70"> · {price.slotLabel}</span>
+          {price.buyoutFee !== null && (
+            <span className="block text-[13px] text-[#1D1425]/70">
+              доставка {price.total - price.buyoutFee} Kč + комиссия за выкуп {price.buyoutFee} Kč
+            </span>
+          )}
         </p>
       );
     case "error":

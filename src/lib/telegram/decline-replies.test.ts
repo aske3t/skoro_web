@@ -16,6 +16,8 @@ const ORDER: OrderView = {
   summary: [{ field: "deliveryAddress", label: "Куда", value: "Brno" }],
   slotLabel: "Экспресс",
   total: 220,
+  buyoutFee: null,
+  buyout: null,
   paymentMethod: "invoice",
   status: "new",
   acceptedAt: null,

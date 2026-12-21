@@ -53,6 +53,8 @@ const PLACED = {
   summary: [],
   slotLabel: "Экспресс",
   total: 220,
+  buyoutFee: null,
+  buyout: null,
   paymentMethod: "invoice",
 };
 
@@ -62,13 +64,13 @@ const initData = (token = CLIENT_TOKEN) =>
     token,
   );
 
-function option(formDefaults: Json = {}) {
+function option(formDefaults: Json = {}, tariffParams: Json = { default: {} }) {
   return {
     id: OPTION_ID,
     name: "Доставка по городу",
     formKind: "city_delivery",
     tariffKind: "slot_table",
-    tariffParams: {},
+    tariffParams,
     formDefaults,
   };
 }
@@ -153,9 +155,32 @@ describe("loadOrderForm", () => {
         paymentMethod: "invoice",
         locations: [{ id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1", isPickup: true, isDropoff: false }],
         defaults: { pickupLocationId: LOCATION_ID },
+        buyout: null,
       },
     });
     expect(loadClientOption).toHaveBeenCalledWith(expect.anything(), "client-1", OPTION_ID);
+  });
+
+  it("tells the form the buyout fee and limit of the client's tariff", async () => {
+    const tariff = { default: {}, extras: { buyoutFee: 50, buyoutLimit: 3000 } };
+    vi.mocked(loadClientOption).mockResolvedValue(option({}, tariff));
+    const state = await loadOrderForm(initData(), OPTION_ID);
+    expect(state.status === "ok" && state.form.buyout).toEqual({ fee: 50, limit: 3000 });
+  });
+
+  it("keeps a default «Куда» only if it is the client's drop-off point", async () => {
+    const DEPOT_ID = "55555555-5555-4555-8555-555555555555";
+    vi.mocked(loadClientLocations).mockResolvedValue([
+      { id: LOCATION_ID, name: "Склад", address: "Brno, Skladová 1", isPickup: true, isDropoff: false },
+      { id: DEPOT_ID, name: "Депо", address: "Brno, Depo 5", isPickup: false, isDropoff: true },
+    ]);
+    vi.mocked(loadClientOption).mockResolvedValue(option({ deliveryLocationId: DEPOT_ID }));
+    const kept = await loadOrderForm(initData(), OPTION_ID);
+    expect(kept.status === "ok" && kept.form.defaults).toEqual({ deliveryLocationId: DEPOT_ID });
+
+    vi.mocked(loadClientOption).mockResolvedValue(option({ deliveryLocationId: LOCATION_ID }));
+    const dropped = await loadOrderForm(initData(), OPTION_ID);
+    expect(dropped.status === "ok" && dropped.form.defaults).toEqual({});
   });
 
   it("drops a default point that is not the client's", async () => {
@@ -189,10 +214,15 @@ describe("loadOrderForm", () => {
 
 describe("previewOrderPrice", () => {
   it("passes the inputs and the verified contact", async () => {
-    vi.mocked(previewPrice).mockResolvedValue({ ok: true, total: 220, slotLabel: "Экспресс" });
+    vi.mocked(previewPrice).mockResolvedValue({ ok: true, total: 270, slotLabel: "Экспресс", buyoutFee: 50 });
     expect(
-      await previewOrderPrice(initData(), OPTION_ID, { deliveryMode: "at", deliveryAt: "2026-11-05T14:30", pickupLocationId: LOCATION_ID }),
-    ).toEqual({ status: "ok", total: 220, slotLabel: "Экспресс" });
+      await previewOrderPrice(initData(), OPTION_ID, {
+        deliveryMode: "at",
+        deliveryAt: "2026-11-05T14:30",
+        pickupLocationId: LOCATION_ID,
+        buyout: true,
+      }),
+    ).toEqual({ status: "ok", total: 270, slotLabel: "Экспресс", buyoutFee: 50 });
     expect(previewPrice).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -201,13 +231,16 @@ describe("previewOrderPrice", () => {
         deliveryMode: "at",
         deliveryAt: "2026-11-05T14:30",
         pickupLocationId: LOCATION_ID,
+        buyout: true,
       }),
     );
   });
 
   it("passes on the error code", async () => {
     vi.mocked(previewPrice).mockResolvedValue({ ok: false, code: "slot_outside_hours" });
-    expect(await previewOrderPrice(initData(), OPTION_ID, { deliveryMode: "asap", deliveryAt: "", pickupLocationId: "" })).toEqual({
+    expect(
+      await previewOrderPrice(initData(), OPTION_ID, { deliveryMode: "asap", deliveryAt: "", pickupLocationId: "", buyout: false }),
+    ).toEqual({
       status: "error",
       code: "slot_outside_hours",
     });

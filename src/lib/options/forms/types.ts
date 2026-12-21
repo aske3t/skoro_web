@@ -3,6 +3,9 @@ import type { Json } from "@/types/database";
 import type { TariffRequest } from "../../pricing/tariffs/types.ts";
 import type { FormField } from "./constants.ts";
 
+/** Выкуп в заказе (ADR-0008 §4): сколько курьер платит в точке за клиента. Это возмещение, не цена услуги. */
+export type BuyoutValue = { amount: number; orderRef: string | null };
+
 /** Строка сводки заказа. Экранирует вывод тот, кто её показывает: Telegram или письмо. */
 export type FormSummaryLine = { field: string; label: string; value: string };
 
@@ -35,6 +38,8 @@ export type FormKind<V> = {
   /** Выбранный пункт приёма или `null` (своз, P-56). Проверяет логика заказа. */
   deliveryLocationId(values: V): string | null;
   orderColumns(values: V, context: { pickupAddress: string | null; deliveryAddress: string | null }): OrderColumns;
+  /** Выкуп, если клиент его отметил; `null` — без выкупа. Лимит проверяет логика заказа по тарифу. */
+  buyout(values: V): BuyoutValue | null;
   /** Снимок формы для `orders.form_data`. */
   snapshot(values: V): Json;
   /** Значения из снимка — чтобы пересобрать карточку заказа; `null`, если снимок не читается. */

@@ -1,7 +1,7 @@
 import type { Json } from "@/types/database";
 import type { FieldErrorCode } from "../leads/schema.ts";
-import { getFormFieldErrors, getFormKind, type FormSummaryLine } from "../options/forms/index.ts";
-import { quoteTariff, type TariffRequest } from "../pricing/tariffs/index.ts";
+import { getFormFieldErrors, getFormKind, type BuyoutValue, type FormSummaryLine } from "../options/forms/index.ts";
+import { quoteTariff, tariffExtras, type TariffRequest } from "../pricing/tariffs/index.ts";
 import type { Quote } from "../pricing/types.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { loadClientOption, type ClientOption } from "./options.ts";
@@ -66,17 +66,24 @@ async function priceOption(
   return { ok: true, quote: tariff.quote, slot: picked.slot };
 }
 
+/** Комиссия за выкуп из разбивки цены (ADR-0008 §3); `null` — заказ без выкупа. */
+export function buyoutFeeOf(quote: { breakdown: readonly { amount: number; kind?: string }[] }): number | null {
+  return quote.breakdown.find((line) => line.kind === "buyout_fee")?.amount ?? null;
+}
+
 export type PreviewInput = {
   contact: OrderingContact;
   clientOptionId: string;
   deliveryMode: string;
   deliveryAt: string;
   pickupLocationId: string;
+  /** Клиент отметил «Выкуп»: цена — с комиссией. */
+  buyout: boolean;
   now: Date;
 };
 
 export type PreviewResult =
-  | { ok: true; total: number; slotLabel: string }
+  | { ok: true; total: number; slotLabel: string; buyoutFee: number | null }
   | { ok: false; code: PriceCode | "option_unavailable" | "invalid_time" };
 
 /**
@@ -94,9 +101,13 @@ export async function previewPrice(db: AdminClient, input: PreviewInput): Promis
   }
   const locationId = UUID_RE.test(input.pickupLocationId) ? input.pickupLocationId.toLowerCase() : null;
 
-  const priced = await priceOption(db, option, deliveryAt, input.now, (slotSlug) => ({ slotSlug, locationId }));
+  const priced = await priceOption(db, option, deliveryAt, input.now, (slotSlug) => ({
+    slotSlug,
+    locationId,
+    buyout: input.buyout,
+  }));
   if (!priced.ok) return priced;
-  return { ok: true, total: priced.quote.total, slotLabel: priced.slot.label };
+  return { ok: true, total: priced.quote.total, slotLabel: priced.slot.label, buyoutFee: buyoutFeeOf(priced.quote) };
 }
 
 export type PlaceOrderInput = {
@@ -117,7 +128,10 @@ export type PlacedOrder = {
   contactPhone: string | null;
   summary: FormSummaryLine[];
   slotLabel: string;
+  /** Цена услуги, комиссия за выкуп включена. Сумма выкупа в неё не входит. */
   total: number;
+  buyoutFee: number | null;
+  buyout: BuyoutValue | null;
   paymentMethod: string;
 };
 
@@ -139,6 +153,17 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
   const parsed = form.schema.safeParse(input.rawForm);
   if (!parsed.success) return { ok: false, code: "validation", fieldErrors: getFormFieldErrors(parsed.error) };
   const values = parsed.data;
+
+  // Выкуп — только если тариф клиента его предусматривает, и не больше лимита (ADR-0008 §4).
+  const buyout = form.buyout(values);
+  if (buyout) {
+    const extras = tariffExtras(option.tariffKind, option.tariffParams);
+    if (!extras) return { ok: false, code: "tariff_invalid", optionName: option.name };
+    if (!extras.buyout) return { ok: false, code: "validation", fieldErrors: { buyout: "invalid" } };
+    if (buyout.amount > extras.buyout.limit) {
+      return { ok: false, code: "validation", fieldErrors: { buyoutAmount: "too_large" } };
+    }
+  }
 
   // Точка должна быть этого клиента и нужного типа: в «Откуда» — забор, в «Куда» — пункт приёма (P-56).
   const pickupId = form.pickupLocationId(values);
@@ -209,6 +234,8 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
       }),
       slotLabel: priced.slot.label,
       total: priced.quote.total,
+      buyoutFee: buyoutFeeOf(priced.quote),
+      buyout,
       paymentMethod: contact.paymentMethod,
     },
   };

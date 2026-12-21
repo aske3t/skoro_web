@@ -3,7 +3,7 @@ import type { FieldErrorCode } from "../../leads/schema.ts";
 import { cityDelivery } from "./city-delivery.ts";
 import type { FormKind } from "./types.ts";
 
-export type { FormKind, FormSummaryContext, FormSummaryLine } from "./types.ts";
+export type { BuyoutValue, FormKind, FormSummaryContext, FormSummaryLine } from "./types.ts";
 
 // Реестр видов форм: новый вид добавляется кодом (ADR-0006 §3).
 const FORM_KINDS = new Map<string, FormKind<unknown>>([["city_delivery", cityDelivery]]);

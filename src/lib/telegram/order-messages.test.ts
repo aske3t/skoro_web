@@ -38,6 +38,8 @@ const ORDER: PlacedOrder = {
   ],
   slotLabel: "Экспресс",
   total: 220,
+  buyoutFee: null,
+  buyout: null,
   paymentMethod: "invoice",
 };
 
@@ -62,6 +64,12 @@ describe("formatOrderCard", () => {
   it("escapes data", () => {
     expect(card).toContain("Клиент: Клиент &lt;А&gt;");
     expect(card).toContain("Куда: Brno &amp; Co");
+  });
+
+  it("splits the price into the delivery and the buyout fee", () => {
+    const withBuyout = formatOrderCard({ ...ORDER, total: 270, buyoutFee: 50, buyout: { amount: 1200, orderRef: null } });
+    expect(withBuyout).toContain("Слот: Экспресс · Цена: 270 Kč (доставка 220 + выкуп 50)");
+    expect(card).not.toContain("выкуп");
   });
 
   it("fits a long comment into the Telegram limit", () => {

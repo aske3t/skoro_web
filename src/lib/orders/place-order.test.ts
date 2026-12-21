@@ -199,6 +199,61 @@ describe("placeOrder", () => {
     error.mockRestore();
   });
 
+  describe("buyout (ADR-0008 §4)", () => {
+    const tariff = { default: { express: 220 }, extras: { buyoutFee: 50, buyoutLimit: 3000 } };
+    const BUYOUT_FORM = { ...BASE_FORM, buyout: "on", buyoutAmount: "1200", buyoutOrderRef: "A-17" };
+
+    it("adds the fee to the price and keeps the amount out of it", async () => {
+      const { db, queries } = fakeSupabase([ok(optionRow(tariff)), ...slotData(), ok({ id: ORDER_ID, number: 19 })]);
+      const result = await placeOrder(db, input(BUYOUT_FORM));
+
+      expect(result).toMatchObject({
+        ok: true,
+        order: { total: 270, buyoutFee: 50, buyout: { amount: 1200, orderRef: "A-17" } },
+      });
+      const args = rpcArgs(queries);
+      expect(args).toMatchObject({ p_price: 270 });
+      expect(args?.p_price_breakdown).toMatchObject({
+        breakdown: [{ amount: 220 }, { amount: 50, kind: "buyout_fee" }],
+      });
+      expect(args?.p_form_data).toMatchObject({ buyout: { amount: 1200, orderRef: "A-17" } });
+      if (result.ok) expect(result.order.summary).toContainEqual(expect.objectContaining({ field: "buyout" }));
+    });
+
+    it("has no fee without the buyout", async () => {
+      const { db } = fakeSupabase([ok(optionRow(tariff)), ...slotData(), ok({ id: ORDER_ID, number: 20 })]);
+      expect(await placeOrder(db, input())).toMatchObject({ ok: true, order: { total: 220, buyoutFee: null, buyout: null } });
+    });
+
+    it("refuses an amount over the client's limit before pricing", async () => {
+      const { db, queries } = fakeSupabase([ok(optionRow(tariff))]);
+      const result = await placeOrder(db, input({ ...BUYOUT_FORM, buyoutAmount: "3000,01" }));
+      expect(result).toEqual({ ok: false, code: "validation", fieldErrors: { buyoutAmount: "too_large" } });
+      expect(queries).toHaveLength(1);
+    });
+
+    it("accepts the amount equal to the limit", async () => {
+      const { db } = fakeSupabase([ok(optionRow(tariff)), ...slotData(), ok({ id: ORDER_ID, number: 21 })]);
+      expect(await placeOrder(db, input({ ...BUYOUT_FORM, buyoutAmount: "3000" }))).toMatchObject({ ok: true });
+    });
+
+    it("refuses a buyout the client's tariff has no fee for", async () => {
+      const { db, queries } = fakeSupabase([ok(optionRow())]);
+      expect(await placeOrder(db, input(BUYOUT_FORM))).toEqual({
+        ok: false,
+        code: "validation",
+        fieldErrors: { buyout: "invalid" },
+      });
+      expect(queries).toHaveLength(1);
+    });
+
+    it("reports broken extras as a broken tariff", async () => {
+      const broken = { default: { express: 220 }, extras: { buyoutFee: 50 } };
+      const { db } = fakeSupabase([ok(optionRow(broken))]);
+      expect(await placeOrder(db, input(BUYOUT_FORM))).toMatchObject({ ok: false, code: "tariff_invalid" });
+    });
+  });
+
   it("maps the codes raised by create_option_order", async () => {
     for (const code of ["not_linked", "client_inactive", "option_unavailable"]) {
       const db = fakeSupabase([ok(optionRow()), ...slotData(), { data: null, error: { message: code } }]).db;
@@ -219,13 +274,25 @@ describe("previewPrice", () => {
     deliveryMode: "asap",
     deliveryAt: "",
     pickupLocationId: "",
+    buyout: false,
     now: NOW,
     ...overrides,
   });
 
   it("prices as soon as possible", async () => {
     const { db } = fakeSupabase([ok(optionRow()), ...slotData()]);
-    expect(await previewPrice(db, preview())).toEqual({ ok: true, total: 220, slotLabel: "Экспресс" });
+    expect(await previewPrice(db, preview())).toEqual({ ok: true, total: 220, slotLabel: "Экспресс", buyoutFee: null });
+  });
+
+  it("adds the buyout fee when the buyout is checked", async () => {
+    const tariff = { default: { express: 220 }, extras: { buyoutFee: 50, buyoutLimit: 3000 } };
+    const { db } = fakeSupabase([ok(optionRow(tariff)), ...slotData()]);
+    expect(await previewPrice(db, preview({ buyout: true }))).toEqual({
+      ok: true,
+      total: 270,
+      slotLabel: "Экспресс",
+      buyoutFee: 50,
+    });
   });
 
   it("uses the location price without loading the client's points", async () => {

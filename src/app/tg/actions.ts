@@ -7,6 +7,7 @@ import type { FieldErrorCode } from "@/lib/leads/schema";
 import { getFormKind } from "@/lib/options/forms";
 import { loadClientOption } from "@/lib/orders/options";
 import { placeOrder, previewPrice, type OrderErrorCode, type OrderingContact } from "@/lib/orders/place-order";
+import { tariffExtras } from "@/lib/pricing/tariffs";
 import { loadClientLocations, saveOrderMessage, type ClientLocation } from "@/lib/orders/queries";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveClientContact } from "@/lib/telegram/contacts";
@@ -27,13 +28,15 @@ export type OrderFormData = {
   formKind: string;
   paymentMethod: string;
   locations: ClientLocation[];
-  defaults: { pickupLocationId?: string; pickupAddress?: string };
+  defaults: { pickupLocationId?: string; pickupAddress?: string; deliveryLocationId?: string };
+  /** Комиссия и лимит выкупа из тарифа клиента (ADR-0008 §4); `null` — галочки «Выкуп» нет. */
+  buyout: { fee: number; limit: number } | null;
 };
 
 export type OrderFormState = { status: "ok"; form: OrderFormData } | { status: "error"; code: MiniAppErrorCode };
 
 export type PricePreviewState =
-  | { status: "ok"; total: number; slotLabel: string }
+  | { status: "ok"; total: number; slotLabel: string; buyoutFee: number | null }
   | { status: "error"; code: MiniAppErrorCode | "invalid_time" | "slot_past" | "slot_outside_hours" | "tariff_invalid" };
 
 export type SubmitOrderState =
@@ -102,6 +105,10 @@ export async function loadOrderForm(initData: string, clientOptionId: string): P
     if (defaults.pickupLocationId && !locations.some((l) => l.id === defaults.pickupLocationId && l.isPickup)) {
       delete defaults.pickupLocationId;
     }
+    // «Куда» по умолчанию (услуга «Забор») — только свой пункт приёма.
+    if (defaults.deliveryLocationId && !locations.some((l) => l.id === defaults.deliveryLocationId && l.isDropoff)) {
+      delete defaults.deliveryLocationId;
+    }
 
     return {
       status: "ok",
@@ -112,6 +119,7 @@ export async function loadOrderForm(initData: string, clientOptionId: string): P
         paymentMethod: auth.contact.paymentMethod,
         locations,
         defaults,
+        buyout: tariffExtras(option.tariffKind, option.tariffParams)?.buyout ?? null,
       },
     };
   } catch (error) {
@@ -124,7 +132,7 @@ export async function loadOrderForm(initData: string, clientOptionId: string): P
 export async function previewOrderPrice(
   initData: string,
   clientOptionId: string,
-  input: { deliveryMode: string; deliveryAt: string; pickupLocationId: string },
+  input: { deliveryMode: string; deliveryAt: string; pickupLocationId: string; buyout: boolean },
 ): Promise<PricePreviewState> {
   try {
     const auth = await authorize(initData);
@@ -136,10 +144,11 @@ export async function previewOrderPrice(
       deliveryMode: asString(input?.deliveryMode),
       deliveryAt: asString(input?.deliveryAt),
       pickupLocationId: asString(input?.pickupLocationId),
+      buyout: input?.buyout === true,
       now: new Date(),
     });
     return result.ok
-      ? { status: "ok", total: result.total, slotLabel: result.slotLabel }
+      ? { status: "ok", total: result.total, slotLabel: result.slotLabel, buyoutFee: result.buyoutFee }
       : { status: "error", code: result.code };
   } catch (error) {
     log("price preview failed")(error);
