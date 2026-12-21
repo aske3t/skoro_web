@@ -984,6 +984,7 @@ export type Database = {
     Functions: {
       admin_add_client_service: { Args: { p: Json }; Returns: string }
       admin_create_client: { Args: { p: Json }; Returns: string }
+      admin_update_location: { Args: { p: Json }; Returns: string }
       create_option_order: {
         Args: {
           p_client_option_id: string

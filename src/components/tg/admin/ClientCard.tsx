@@ -2,16 +2,17 @@
 
 import Link from "next/link";
 import { useState, useTransition, type ReactNode } from "react";
-import { inviteContact, loadClient } from "@/lib/clients/actions";
+import { inviteContact, loadClient, setLocationActive } from "@/lib/clients/actions";
 import type { ClientAdminErrorCode } from "@/lib/clients/constants";
-import type { ClientCardData, ContactView, OptionView, TariffLine } from "@/lib/clients/view";
+import type { ClientCardData, ContactView, LocationView, OptionView, TariffLine } from "@/lib/clients/view";
+import { askConfirm } from "../telegram-web-app";
 import { AdminError, useAdminData, useInitData } from "./AdminShell";
 import { CLIENT_STATUS_LABEL, CONTACT_STATUS_LABEL, locationKindLabel, PAYMENT_LABEL, TYPE_LABEL } from "./labels";
 import { cardClass, focusClass, Hint, hintClass, linkClass, Section, StatusMark, textButton } from "./ui";
 
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Prague", dateStyle: "short", timeStyle: "short" });
 
-/** Карточка клиента: просмотр и приглашение контакта. Правка — шаг 4 (docs/tasks/client-admin.md). */
+/** Карточка клиента: просмотр, приглашение контакта, точки (шаг 4, docs/tasks/client-admin.md). */
 export function ClientCard({ clientId }: { clientId: string }) {
   const state = useAdminData(loadClient, clientId);
   return (
@@ -60,21 +61,12 @@ function Card({ client }: { client: ClientCardData }) {
       <Section title="Точки">
         <Items empty="Точек нет: адреса клиент вводит в заказе сам.">
           {client.locations.map((location) => (
-            <li key={location.id} className={`px-4 py-3 ${cardClass}`}>
-              <Title name={location.name} mark={!location.active && "Отключена"} />
-              <p className={`text-sm ${hintClass}`}>{locationKindLabel(location)}</p>
-              <p className="break-words text-[15px]">{location.address}</p>
-              {location.note && <p className="mt-1 whitespace-pre-line break-words text-[15px]">📝 {location.note}</p>}
-              {(location.contactName || location.contactPhone) && (
-                <p className={`mt-1 text-sm ${hintClass}`}>
-                  {location.contactName}
-                  {location.contactName && location.contactPhone && ", "}
-                  {location.contactPhone && <Phone value={location.contactPhone} />}
-                </p>
-              )}
-            </li>
+            <LocationItem key={location.id} clientId={client.id} location={location} />
           ))}
         </Items>
+        <Link href={`/tg/admin/clients/${client.id}/locations/new`} className={`mt-2 inline-block ${textButton}`}>
+          ➕ Точка
+        </Link>
       </Section>
 
       <Section title="Услуги и тарифы">
@@ -135,6 +127,60 @@ function Telegram({ contact, clientActive }: { contact: ContactView; clientActiv
       )}
       {error && <AdminError code={error} />}
     </div>
+  );
+}
+
+/**
+ * Точка: «Изменить» и «Отключить / Включить» (удаления нет, ADR-0007 §3). Отключённой точки нет в
+ * форме заказа ни в одной услуге; её цены в тарифе остаются до включения.
+ */
+function LocationItem({ clientId, location }: { clientId: string; location: LocationView }) {
+  const initData = useInitData();
+  const [row, setRow] = useState({ active: location.active, updatedAt: location.updatedAt });
+  const [error, setError] = useState<ClientAdminErrorCode | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  async function toggle() {
+    const active = !row.active;
+    if (
+      !active &&
+      !(await askConfirm(
+        `Отключить точку «${location.name}»? В новых заказах её не будет ни в одной услуге. Цены точки в тарифе сохранятся.`,
+      ))
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      setError(null);
+      const result = await setLocationActive(initData, clientId, location.id, active, row.updatedAt).catch(() => null);
+      if (result?.status === "ok") setRow({ active: result.active, updatedAt: result.updatedAt });
+      else setError(result?.code ?? "server_error");
+    });
+  }
+
+  return (
+    <li className={`px-4 py-3 ${cardClass}`}>
+      <Title name={location.name} mark={!row.active && "Отключена"} />
+      <p className={`text-sm ${hintClass}`}>{locationKindLabel(location)}</p>
+      <p className="break-words text-[15px]">{location.address}</p>
+      {location.note && <p className="mt-1 whitespace-pre-line break-words text-[15px]">📝 {location.note}</p>}
+      {(location.contactName || location.contactPhone) && (
+        <p className={`mt-1 text-sm ${hintClass}`}>
+          {location.contactName}
+          {location.contactName && location.contactPhone && ", "}
+          {location.contactPhone && <Phone value={location.contactPhone} />}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap gap-x-5">
+        <Link href={`/tg/admin/clients/${clientId}/locations/${location.id}`} className={textButton}>
+          ✏️ Изменить
+        </Link>
+        <button type="button" disabled={pending} onClick={toggle} className={textButton}>
+          {pending ? "Сохраняем…" : row.active ? "Отключить" : "Включить"}
+        </button>
+      </div>
+      {error && <AdminError code={error} />}
+    </li>
   );
 }
 

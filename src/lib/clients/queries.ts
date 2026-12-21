@@ -1,8 +1,18 @@
 import type { AdminClient } from "../supabase/admin.ts";
 import type { QuestionLead } from "../leads/question-leads.ts";
 import { pointRolesOf } from "../options/points.ts";
+import { locationRefs } from "./location.ts";
 import { describeTariff } from "./tariff-view.ts";
-import type { ClientCardData, ClientListItem, LeadDraft, LeadView, ServiceLocationView, SlotView } from "./view.ts";
+import type {
+  ClientCardData,
+  ClientListItem,
+  LeadDraft,
+  LeadView,
+  LocationEditView,
+  LocationView,
+  ServiceLocationView,
+  SlotView,
+} from "./view.ts";
 
 // Чтение для админки. Вызывается только из withAdmin. Колонки перечислены явно: хэши приглашений
 // и Telegram id в ответы страницам не попадают.
@@ -46,6 +56,34 @@ function activeInvite(telegramUserId: number | null, expiresAt: string | null, n
   return new Date(expiresAt).getTime() > now.getTime() ? expiresAt : null;
 }
 
+const LOCATION_COLUMNS = "id, name, address, contact_name, contact_phone, note, active, is_pickup, is_dropoff, updated_at";
+
+type LocationRow = {
+  id: string;
+  name: string;
+  address: string;
+  contact_name: string | null;
+  contact_phone: string | null;
+  note: string | null;
+  active: boolean;
+  is_pickup: boolean;
+  is_dropoff: boolean;
+  updated_at: string;
+};
+
+const toLocationView = (location: LocationRow): LocationView => ({
+  id: location.id,
+  name: location.name,
+  address: location.address,
+  contactName: location.contact_name,
+  contactPhone: location.contact_phone,
+  note: location.note,
+  active: location.active,
+  isPickup: location.is_pickup,
+  isDropoff: location.is_dropoff,
+  updatedAt: location.updated_at,
+});
+
 export async function loadClientCard(db: AdminClient, clientId: string, now = new Date()): Promise<ClientCardData | null> {
   const [client, slots] = await Promise.all([
     db
@@ -53,7 +91,7 @@ export async function loadClientCard(db: AdminClient, clientId: string, now = ne
       .select(
         "id, name, type, ico, email, phone, default_payment_method, status, " +
           "client_contacts(id, name, phone, email, status, telegram_user_id, invite_expires_at), " +
-          "client_locations(id, name, address, contact_name, contact_phone, note, active, is_pickup, is_dropoff), " +
+          `client_locations(${LOCATION_COLUMNS}), ` +
           "client_options(id, custom_name, active, tariff_kind, tariff_params, form_defaults, service_options(name))",
       )
       .eq("id", clientId)
@@ -83,17 +121,7 @@ export async function loadClientCard(db: AdminClient, clientId: string, now = ne
       telegramLinked: telegram_user_id !== null,
       inviteExpiresAt: activeInvite(telegram_user_id, invite_expires_at, now),
     })),
-    locations: row.client_locations.map((location) => ({
-      id: location.id,
-      name: location.name,
-      address: location.address,
-      contactName: location.contact_name,
-      contactPhone: location.contact_phone,
-      note: location.note,
-      active: location.active,
-      isPickup: location.is_pickup,
-      isDropoff: location.is_dropoff,
-    })),
+    locations: row.client_locations.map(toLocationView),
     options: row.client_options.map((option) => ({
       id: option.id,
       name: option.custom_name ?? option.service_options.name,
@@ -124,17 +152,7 @@ type ClientRow = {
     telegram_user_id: number | null;
     invite_expires_at: string | null;
   }[];
-  client_locations: {
-    id: string;
-    name: string;
-    address: string;
-    contact_name: string | null;
-    contact_phone: string | null;
-    note: string | null;
-    active: boolean;
-    is_pickup: boolean;
-    is_dropoff: boolean;
-  }[];
+  client_locations: LocationRow[];
   client_options: {
     id: string;
     custom_name: string | null;
@@ -145,6 +163,44 @@ type ClientRow = {
     service_options: { name: string };
   }[];
 };
+
+type LocationEditRow = LocationRow & {
+  clients: {
+    name: string;
+    client_options: { custom_name: string | null; tariff_params: unknown; form_defaults: unknown; service_options: { name: string } }[];
+  };
+};
+
+/** Точка для правки и услуги клиента, где её тип что-то значит; `null` — у клиента такой точки нет. */
+export async function loadLocationEdit(
+  db: AdminClient,
+  clientId: string,
+  locationId: string,
+): Promise<LocationEditView | null> {
+  const { data, error } = await db
+    .from("client_locations")
+    .select(`${LOCATION_COLUMNS}, clients(name, client_options(custom_name, tariff_params, form_defaults, service_options(name)))`)
+    .eq("id", locationId)
+    .eq("client_id", clientId)
+    .returns<LocationEditRow[]>()
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const { clients, ...location } = data;
+  const options = clients.client_options.map((option) => ({
+    name: option.custom_name ?? option.service_options.name,
+    tariffParams: option.tariff_params,
+    formDefaults: option.form_defaults,
+  }));
+  return { clientName: clients.name, location: toLocationView(location), refs: locationRefs(options, locationId) };
+}
+
+/** Имя клиента для «➕ Точка»; `null` — клиента нет. */
+export async function loadClientName(db: AdminClient, clientId: string): Promise<string | null> {
+  const { data, error } = await db.from("clients").select("name").eq("id", clientId).maybeSingle();
+  if (error) throw error;
+  return data?.name ?? null;
+}
 
 /** Слоты из БД: поля цен формы и проверка тарифа. Без них тариф не заполнить. */
 export type ServiceStart = { clientName: string; locations: ServiceLocationView[] };

@@ -81,15 +81,19 @@ function requireKind(location: { isPickup: boolean; isDropoff: boolean }, ctx: z
 
 export const locationSchema = locationFields.superRefine(requireKind);
 
+/** Новая точка: `id` выдаёт форма, по нему узнаётся повторная отправка и на него ссылается тариф. */
+export const newLocationSchema = locationFields.extend({ id: z.uuid({ error: "invalid" }) }).superRefine(requireKind);
+
 /** Новый клиент без опции: её проверке нужны слоты из БД (option.ts). `id` выдаёт форма. */
 export const newClientSchema = z.object({
   id: z.uuid({ error: "invalid" }),
   leadId: z.uuid({ error: "invalid" }).nullish().transform((id) => id ?? null),
   client: clientSchema,
   contacts: z.array(contactSchema, { error: "required" }).min(1, "required"),
-  locations: z.array(locationFields.extend({ id: z.uuid({ error: "invalid" }) }).superRefine(requireKind)),
+  locations: z.array(newLocationSchema),
 });
 
 export type ClientData = z.output<typeof clientSchema>;
 export type ContactData = z.output<typeof contactSchema>;
 export type LocationData = z.output<typeof locationSchema>;
+export type NewLocationData = z.output<typeof newLocationSchema>;

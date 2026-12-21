@@ -32,6 +32,15 @@ export type LocationView = {
   /** Забор («Откуда») и/или пункт приёма («Куда», своз; P-56). */
   isPickup: boolean;
   isDropoff: boolean;
+  /** Последняя правка: по ней сервер узнаёт, что строку уже изменил другой админ (ADR-0007 §3). */
+  updatedAt: string;
+};
+
+/** Страница правки точки. `refs` — что уберёт снятый флажок типа (`locationRefs`). */
+export type LocationEditView = {
+  clientName: string;
+  location: LocationView;
+  refs: { pickup: { name: string; price: boolean; byDefault: boolean }[]; delivery: string[] };
 };
 
 export type TariffLine = {

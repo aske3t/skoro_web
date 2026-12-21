@@ -9,10 +9,35 @@ import { announceNewClient, refreshLead } from "./announce.ts";
 import type { ClientFieldErrorCode, ClientFieldErrors } from "./constants.ts";
 import { buildCreatePayload, createErrorCode, parseNewClient, type NewClient } from "./create.ts";
 import { sendContactInvite } from "./invite.ts";
-import { listClients, loadClientCard, loadLeadStart, loadServiceStart, loadSlots, toLeadView } from "./queries.ts";
+import {
+  buildNewLocationRow,
+  buildUpdateLocationPayload,
+  isLoadTime,
+  locationErrorCode,
+  parseLocationEdit,
+  parseNewLocation,
+} from "./location.ts";
+import {
+  listClients,
+  loadClientCard,
+  loadClientName,
+  loadLeadStart,
+  loadLocationEdit,
+  loadServiceStart,
+  loadSlots,
+  toLeadView,
+} from "./queries.ts";
 import { buildServicePayload, parseNewService, serviceErrorCode } from "./service.ts";
 import { isUuid, parseLeadStart } from "./start-param.ts";
-import type { ClientCardData, ClientListItem, LeadDraft, LeadView, ServiceLocationView, SlotView } from "./view.ts";
+import type {
+  ClientCardData,
+  ClientListItem,
+  LeadDraft,
+  LeadView,
+  LocationEditView,
+  ServiceLocationView,
+  SlotView,
+} from "./view.ts";
 import { withAdmin, type AdminError } from "./with-admin.ts";
 
 // Server Actions админки клиентов (ADR-0007 §2). Каждый доступен любому запросу из интернета,
@@ -186,6 +211,117 @@ export async function addClientService(initData: string, clientId: string, raw: 
       return { status: "ok" };
     },
   );
+}
+
+export type NewLocationFormState = { status: "ok"; clientName: string } | AdminError;
+
+/** Что нужно форме «➕ Точка». */
+export async function loadNewLocationForm(initData: string, clientId: string): Promise<NewLocationFormState> {
+  return withAdmin<Exclude<NewLocationFormState, AdminError>>(initData, "load new location form", async (db) => {
+    const clientName = isUuid(clientId) ? await loadClientName(db, clientId) : null;
+    return clientName === null ? { status: "error", code: "not_found" } : { status: "ok", clientName };
+  });
+}
+
+/** Ответ записи точки. Ошибки полей — по ключам формы точки: `name`, `kind`, `contactPhone`. */
+export type LocationSaveState = { status: "ok" } | (AdminError & { fieldErrors?: ClientFieldErrors });
+
+type LocationSaveError = Exclude<LocationSaveState, { status: "ok" }>;
+
+/**
+ * «➕ Точка» — один `insert`. `id` выдаёт форма: повтор (двойное нажатие, потерянный ответ) упирается
+ * в первичный ключ, и это успех — точка уже есть.
+ */
+export async function addLocation(initData: string, clientId: string, raw: unknown): Promise<LocationSaveState> {
+  return withAdmin<{ status: "ok" }, LocationSaveError>(initData, "add location", async (db, admin) => {
+    if (!isUuid(clientId)) return { status: "error", code: "not_found" };
+    const parsed = parseNewLocation(raw);
+    if (!parsed.ok) return { status: "error", code: "validation", fieldErrors: parsed.fieldErrors };
+
+    const { error } = await db.from("client_locations").insert(buildNewLocationRow(clientId, parsed.data, admin));
+    if (!error || error.code === "23505") return { status: "ok" };
+    if (error.code === "23503") return { status: "error", code: "not_found" };
+    throw error;
+  });
+}
+
+export type LocationFormState = ({ status: "ok" } & LocationEditView) | AdminError;
+
+export async function loadLocationForm(initData: string, clientId: string, locationId: string): Promise<LocationFormState> {
+  return withAdmin<Exclude<LocationFormState, AdminError>>(initData, "load location", async (db) => {
+    const view = isUuid(clientId) && isUuid(locationId) ? await loadLocationEdit(db, clientId, locationId) : null;
+    return view ? { status: "ok", ...view } : { status: "error", code: "not_found" };
+  });
+}
+
+/**
+ * Правка точки, тип включительно (P-56). Функцией БД: снятый флажок убирает в той же транзакции
+ * свою цену точки и «по умолчанию» из услуг без своих ролей точек. Чужая правка после загрузки
+ * формы — `conflict`.
+ */
+export async function updateLocation(
+  initData: string,
+  clientId: string,
+  locationId: string,
+  raw: unknown,
+): Promise<LocationSaveState> {
+  return withAdmin<{ status: "ok" }, LocationSaveError>(initData, "update location", async (db, admin) => {
+    if (!isUuid(clientId) || !isUuid(locationId)) return { status: "error", code: "not_found" };
+    const parsed = parseLocationEdit(raw);
+    if (!parsed.ok) {
+      return parsed.code === "validation"
+        ? { status: "error", code: "validation", fieldErrors: parsed.fieldErrors }
+        : { status: "error", code: parsed.code };
+    }
+
+    const payload = buildUpdateLocationPayload(clientId, locationId, parsed.updatedAt, parsed.data, admin);
+    const { error } = await db.rpc("admin_update_location", { p: payload });
+    if (!error) return { status: "ok" };
+    const code = locationErrorCode(error);
+    if (code === "server_error") throw error;
+    return { status: "error", code };
+  });
+}
+
+export type LocationActiveState = { status: "ok"; active: boolean; updatedAt: string } | AdminError;
+
+/**
+ * «Отключить / Включить» точку — один `update` с проверкой `updated_at` (ADR-0007 §3). Отключённую
+ * точку форма заказа не показывает, а заказ с ней отклоняется (`loadClientLocations`). Цены точки
+ * в тарифе остаются: включённая точка вернётся с ними.
+ */
+export async function setLocationActive(
+  initData: string,
+  clientId: string,
+  locationId: string,
+  active: boolean,
+  updatedAt: string,
+): Promise<LocationActiveState> {
+  return withAdmin<Exclude<LocationActiveState, AdminError>>(initData, "set location active", async (db, admin) => {
+    if (!isUuid(clientId) || !isUuid(locationId)) return { status: "error", code: "not_found" };
+    if (typeof active !== "boolean") return { status: "error", code: "validation" };
+    if (!isLoadTime(updatedAt)) return { status: "error", code: "conflict" };
+
+    const updated = await db
+      .from("client_locations")
+      .update({ active, updated_at: new Date().toISOString(), updated_by_tg_id: admin.telegramId })
+      .eq("id", locationId)
+      .eq("client_id", clientId)
+      .eq("updated_at", updatedAt)
+      .select("updated_at");
+    if (updated.error) throw updated.error;
+    const [row] = updated.data;
+    if (row) return { status: "ok", active, updatedAt: row.updated_at };
+
+    const existing = await db
+      .from("client_locations")
+      .select("id")
+      .eq("id", locationId)
+      .eq("client_id", clientId)
+      .maybeSingle();
+    if (existing.error) throw existing.error;
+    return { status: "error", code: existing.data ? "conflict" : "not_found" };
+  });
 }
 
 export type LeadListState = { status: "ok"; leads: LeadView[] } | AdminError;

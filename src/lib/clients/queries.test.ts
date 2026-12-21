@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { argsOf, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
-import { loadClientCard } from "./queries";
+import { loadClientCard, loadLocationEdit } from "./queries";
 
 const CLIENT_ID = "11111111-1111-4111-8111-111111111111";
 const SHOP = "33333333-3333-4333-8333-333333333333";
@@ -32,6 +32,7 @@ const ROW = {
       active: false,
       is_pickup: false,
       is_dropoff: true,
+      updated_at: "2026-12-21T10:00:00.123456+00:00",
     },
   ],
   client_options: [
@@ -69,6 +70,8 @@ describe("loadClientCard", () => {
       active: false,
       isPickup: false,
       isDropoff: true,
+      // Время правки — для «Отключить / Включить»: чужая правка между ними даёт `conflict`.
+      updatedAt: "2026-12-21T10:00:00.123456+00:00",
     });
     expect(card?.options[0]).toEqual({
       id: "o1",
@@ -149,5 +152,40 @@ describe("loadClientCard", () => {
   it("returns null for an unknown client", async () => {
     const { db } = fakeSupabase([ok(null), ok(SLOTS)]);
     expect(await loadClientCard(db, CLIENT_ID)).toBeNull();
+  });
+});
+
+describe("loadLocationEdit", () => {
+  const LOCATION_ROW = {
+    ...ROW.client_locations[0],
+    is_pickup: true,
+    clients: { name: "Клиент А", client_options: ROW.client_options },
+  };
+
+  it("gives the point with its load time and what unchecking a kind would remove", async () => {
+    const { db, queries } = fakeSupabase([ok(LOCATION_ROW)]);
+    expect(await loadLocationEdit(db, CLIENT_ID, SHOP)).toEqual({
+      clientName: "Клиент А",
+      location: {
+        id: SHOP,
+        name: "Магазин",
+        address: "Адрес 1",
+        contactName: null,
+        contactPhone: null,
+        note: "Вход со двора",
+        active: false,
+        isPickup: true,
+        isDropoff: true,
+        updatedAt: "2026-12-21T10:00:00.123456+00:00",
+      },
+      refs: { pickup: [{ name: "Доставка по городу", price: true, byDefault: true }], delivery: [] },
+    });
+    expect(hasCall(queries[0], "eq", "id", SHOP)).toBe(true);
+    expect(hasCall(queries[0], "eq", "client_id", CLIENT_ID)).toBe(true);
+  });
+
+  it("returns null when the point is not this client's", async () => {
+    const { db } = fakeSupabase([ok(null)]);
+    expect(await loadLocationEdit(db, CLIENT_ID, SHOP)).toBeNull();
   });
 });

@@ -388,6 +388,160 @@ describe("client services (ADR-0008 §8)", () => {
   });
 });
 
+describe("client points (step 4)", () => {
+  const POINT = "44444444-4444-4444-8444-444444444444";
+  const UPDATED_AT = "2026-12-21T10:00:00.123456+00:00";
+  const fields = (over: Record<string, unknown> = {}) => ({
+    name: "Склад",
+    address: "Skladová 1, Brno",
+    contactName: "",
+    contactPhone: "",
+    note: "",
+    isPickup: false,
+    isDropoff: true,
+    ...over,
+  });
+  const LOCATION_ROW = ok({
+    id: POINT,
+    name: "Склад",
+    address: "Skladová 1, Brno",
+    contact_name: null,
+    contact_phone: null,
+    note: null,
+    active: true,
+    is_pickup: true,
+    is_dropoff: false,
+    updated_at: UPDATED_AT,
+    clients: { name: "Клиент А", client_options: [] },
+  });
+
+  it("gives the new point form the client's name", async () => {
+    useDb([ok({ name: "Клиент А" })]);
+    expect(await actions.loadNewLocationForm(initData(), CLIENT_ID)).toEqual({ status: "ok", clientName: "Клиент А" });
+    useDb([ok(null)]);
+    expect(await actions.loadNewLocationForm(initData(), CLIENT_ID)).toEqual({ status: "error", code: "not_found" });
+    expect(await actions.loadNewLocationForm(initData(), "x")).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("adds a point on behalf of the admin", async () => {
+    const queries = useDb([ok(null)]);
+    expect(await actions.addLocation(initData(), CLIENT_ID, { id: POINT, ...fields() })).toEqual({ status: "ok" });
+    expect(queries[0][0]).toEqual(["from", "client_locations"]);
+    expect(argsOf(queries[0], "insert")).toEqual([
+      {
+        id: POINT,
+        client_id: CLIENT_ID,
+        name: "Склад",
+        address: "Skladová 1, Brno",
+        contact_name: null,
+        contact_phone: null,
+        note: null,
+        is_pickup: false,
+        is_dropoff: true,
+        updated_by_tg_id: 100,
+      },
+    ]);
+  });
+
+  it("does not add a second point when the same form comes again", async () => {
+    useDb([fail("23505")]);
+    expect(await actions.addLocation(initData(), CLIENT_ID, { id: POINT, ...fields() })).toEqual({ status: "ok" });
+  });
+
+  it("answers not_found when the client is gone and writes nothing on a wrong field", async () => {
+    useDb([fail("23503")]);
+    expect(await actions.addLocation(initData(), CLIENT_ID, { id: POINT, ...fields() })).toEqual({ status: "error", code: "not_found" });
+    const queries = useDb([]);
+    expect(await actions.addLocation(initData(), CLIENT_ID, { id: POINT, ...fields({ isDropoff: false }) })).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { kind: "required" },
+    });
+    expect(queries).toHaveLength(0);
+  });
+
+  it("opens a point of this client only", async () => {
+    const queries = useDb([LOCATION_ROW]);
+    expect(await actions.loadLocationForm(initData(), CLIENT_ID, POINT)).toMatchObject({
+      status: "ok",
+      clientName: "Клиент А",
+      location: { id: POINT, updatedAt: UPDATED_AT },
+      refs: { pickup: [], delivery: [] },
+    });
+    expect(hasCall(queries[0], "eq", "client_id", CLIENT_ID)).toBe(true);
+    useDb([ok(null)]);
+    expect(await actions.loadLocationForm(initData(), CLIENT_ID, POINT)).toEqual({ status: "error", code: "not_found" });
+    expect(await actions.loadLocationForm(initData(), CLIENT_ID, "x")).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("saves the point with its load time through admin_update_location", async () => {
+    const queries = useDb([ok("2026-12-21T11:00:00+00:00")]);
+    const raw = { ...fields(), updatedAt: UPDATED_AT };
+    expect(await actions.updateLocation(initData(), CLIENT_ID, POINT, raw)).toEqual({ status: "ok" });
+    const [, fn, args] = queries[0][0] as [string, string, { p: Record<string, unknown> }];
+    expect(fn).toBe("admin_update_location");
+    expect(args.p).toMatchObject({
+      client_id: CLIENT_ID,
+      location_id: POINT,
+      updated_at: UPDATED_AT,
+      location: { is_pickup: false, is_dropoff: true },
+      updated_by_tg_id: 100,
+    });
+  });
+
+  it("answers conflict when another admin changed the point first", async () => {
+    useDb([{ data: null, error: { code: "P0001", message: "conflict" } }]);
+    const raw = { ...fields(), updatedAt: UPDATED_AT };
+    expect(await actions.updateLocation(initData(), CLIENT_ID, POINT, raw)).toEqual({ status: "error", code: "conflict" });
+    useDb([{ data: null, error: { code: "P0001", message: "location_not_found" } }]);
+    expect(await actions.updateLocation(initData(), CLIENT_ID, POINT, raw)).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("writes nothing on a wrong field or without the load time", async () => {
+    const queries = useDb([]);
+    expect(await actions.updateLocation(initData(), CLIENT_ID, POINT, { ...fields({ name: "" }), updatedAt: UPDATED_AT })).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { name: "required" },
+    });
+    expect(await actions.updateLocation(initData(), CLIENT_ID, POINT, fields())).toEqual({ status: "error", code: "conflict" });
+    expect(await actions.updateLocation(initData(), CLIENT_ID, "x", fields())).toEqual({ status: "error", code: "not_found" });
+    expect(queries).toHaveLength(0);
+  });
+
+  it("disables a point only if nobody changed it since the card was loaded", async () => {
+    const queries = useDb([ok([{ updated_at: "2026-12-21T11:00:00.000+00:00" }])]);
+    expect(await actions.setLocationActive(initData(), CLIENT_ID, POINT, false, UPDATED_AT)).toEqual({
+      status: "ok",
+      active: false,
+      updatedAt: "2026-12-21T11:00:00.000+00:00",
+    });
+    expect(argsOf(queries[0], "update")).toEqual([
+      expect.objectContaining({ active: false, updated_by_tg_id: 100, updated_at: expect.any(String) }),
+    ]);
+    expect(hasCall(queries[0], "eq", "id", POINT)).toBe(true);
+    expect(hasCall(queries[0], "eq", "client_id", CLIENT_ID)).toBe(true);
+    expect(hasCall(queries[0], "eq", "updated_at", UPDATED_AT)).toBe(true);
+  });
+
+  it("tells a conflict from a missing point when nothing was updated", async () => {
+    useDb([ok([]), ok({ id: POINT })]);
+    expect(await actions.setLocationActive(initData(), CLIENT_ID, POINT, true, UPDATED_AT)).toEqual({ status: "error", code: "conflict" });
+    useDb([ok([]), ok(null)]);
+    expect(await actions.setLocationActive(initData(), CLIENT_ID, POINT, true, UPDATED_AT)).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("refuses a strange switch without a query", async () => {
+    const queries = useDb([]);
+    expect(await actions.setLocationActive(initData(), CLIENT_ID, POINT, "yes" as unknown as boolean, UPDATED_AT)).toEqual({
+      status: "error",
+      code: "validation",
+    });
+    expect(await actions.setLocationActive(initData(), CLIENT_ID, POINT, true, "вчера")).toEqual({ status: "error", code: "conflict" });
+    expect(queries).toHaveLength(0);
+  });
+});
+
 describe("leads", () => {
   const row = {
     ...LEAD_ROW,

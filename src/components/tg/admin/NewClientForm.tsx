@@ -4,20 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import { checkNewClient, createClient, findCompany, type NewClientError } from "@/lib/clients/actions";
-import {
-  CLIENT_NAME_MAX,
-  CONTACT_NAME_MAX,
-  LOCATION_NAME_MAX,
-  LOCATION_NOTE_MAX,
-  type ClientFieldErrors,
-} from "@/lib/clients/constants";
+import { CLIENT_NAME_MAX, CONTACT_NAME_MAX, type ClientFieldErrors } from "@/lib/clients/constants";
 import type { NewClient } from "@/lib/clients/create";
 import type { LeadDraft, SlotView } from "@/lib/clients/view";
-import { ADDRESS_MAX, EMAIL_MAX } from "@/lib/leads/constants";
+import { EMAIL_MAX } from "@/lib/leads/constants";
 import { formatPhoneInput } from "@/lib/leads/phone-format";
 import { currentWebApp } from "../telegram-web-app";
 import { AdminError, useInitData } from "./AdminShell";
-import { CheckGroup, FieldError, Segmented, TextField } from "./fields";
+import { FieldError, Segmented, TextField } from "./fields";
+import { LocationFields } from "./LocationFields";
 import {
   initialState,
   newContact,
@@ -333,76 +328,20 @@ export function NewClientForm({ slots, lead }: { slots: SlotView[]; lead: LeadDr
         <div className="mt-3 space-y-6">
           {locations.map((location, i) => (
             <div key={location.id} className="space-y-4">
-              <TextField
-                name={`locations.${i}.name`}
-                label={`Точка ${i + 1}: название`}
-                placeholder="Склад, магазин, офис"
-                value={location.name}
-                maxLength={LOCATION_NAME_MAX}
-                error={errors[`locations.${i}.name`]}
-                onChange={(name) => setLocation(i, { name })}
-              />
-              <CheckGroup
-                name={`locations.${i}.kind`}
-                label="Что здесь"
-                error={errors[`locations.${i}.kind`]}
-                errorText="Отметьте хотя бы одно."
-                options={[
-                  {
-                    label: "Забираем отсюда — «Откуда»",
-                    checked: location.isPickup,
-                    onChange: (isPickup) =>
-                      update((f) => withLocationKind(f, location.id, { isPickup }), `locations.${i}.kind`, "option"),
-                  },
-                  {
-                    label: "Привозим сюда — «Куда», пункт приёма",
-                    checked: location.isDropoff,
-                    onChange: (isDropoff) =>
-                      update((f) => withLocationKind(f, location.id, { isDropoff }), `locations.${i}.kind`),
-                  },
-                ]}
-              />
-              <TextField
-                name={`locations.${i}.address`}
-                label="Адрес"
-                placeholder="Masarykova 1, Brno"
-                hint="Улица, номер дома, город. По этому адресу поедет курьер."
-                value={location.address}
-                maxLength={ADDRESS_MAX}
-                error={errors[`locations.${i}.address`]}
-                onChange={(address) => setLocation(i, { address })}
-              />
-              <TextField
-                name={`locations.${i}.contactName`}
-                label="Кто на месте"
-                optional
-                value={location.contactName}
-                maxLength={CONTACT_NAME_MAX}
-                error={errors[`locations.${i}.contactName`]}
-                onChange={(contactName) => setLocation(i, { contactName })}
-              />
-              <TextField
-                name={`locations.${i}.contactPhone`}
-                label="Телефон на месте"
-                kind="phone"
-                optional
-                value={location.contactPhone}
-                error={errors[`locations.${i}.contactPhone`]}
-                onChange={(contactPhone) => setLocation(i, { contactPhone })}
-                onBlur={() =>
-                  location.contactPhone && setLocation(i, { contactPhone: formatPhoneInput(location.contactPhone) })
+              <LocationFields
+                location={location}
+                errors={errors}
+                prefix={`locations.${i}.`}
+                nameLabel={`Точка ${i + 1}: название`}
+                onChange={(change) => setLocation(i, change)}
+                onKindChange={(kind) =>
+                  // Снятый забор чистит тариф: ошибки цен этой точки больше не актуальны.
+                  update(
+                    (f) => withLocationKind(f, location.id, kind),
+                    `locations.${i}.kind`,
+                    ...("isPickup" in kind ? ["option"] : []),
+                  )
                 }
-              />
-              <TextField
-                name={`locations.${i}.note`}
-                label="Заметка"
-                optional
-                multiline
-                hint="Видят только админы."
-                value={location.note}
-                maxLength={LOCATION_NOTE_MAX}
-                error={errors[`locations.${i}.note`]}
-                onChange={(note) => setLocation(i, { note })}
               />
               <button
                 type="button"
