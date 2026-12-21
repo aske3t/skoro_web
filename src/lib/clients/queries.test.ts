@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { argsOf, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
-import { loadClientCard, loadLocationEdit } from "./queries";
+import { loadClientCard, loadLocationEdit, loadServiceRow } from "./queries";
 
 const CLIENT_ID = "11111111-1111-4111-8111-111111111111";
 const SHOP = "33333333-3333-4333-8333-333333333333";
@@ -43,6 +43,7 @@ const ROW = {
       tariff_kind: "slot_table",
       tariff_params: { default: { day: 120 }, byLocation: { [SHOP]: { evening: 180 } } },
       form_defaults: { pickupLocationId: SHOP },
+      updated_at: "2026-12-22T09:00:00+00:00",
       service_options: { name: "Доставка по городу" },
     },
     {
@@ -80,6 +81,7 @@ describe("loadClientCard", () => {
       pickup: "Магазин",
       delivery: null,
       points: null,
+      updatedAt: "2026-12-22T09:00:00+00:00",
       tariff: {
         valid: true,
         lines: [
@@ -187,5 +189,45 @@ describe("loadLocationEdit", () => {
   it("returns null when the point is not this client's", async () => {
     const { db } = fakeSupabase([ok(null)]);
     expect(await loadLocationEdit(db, CLIENT_ID, SHOP)).toBeNull();
+  });
+});
+
+describe("loadServiceRow", () => {
+  const OPTION_ID = "44444444-4444-4444-8444-444444444444";
+  const optionRow = {
+    id: OPTION_ID,
+    custom_name: "Забор",
+    active: true,
+    updated_at: "2026-12-22T09:00:00+00:00",
+    tariff_kind: "flat",
+    tariff_params: { price: 150 },
+    form_defaults: { points: { pickup: [], delivery: [SHOP] } },
+    service_options: { name: "Забор старый" },
+    clients: { name: "Клиент А" },
+  };
+  const locations = [{ id: SHOP, name: "Магазин", is_pickup: true, is_dropoff: false, active: false }];
+
+  it("reads the service of this client with all its points, disabled ones too", async () => {
+    const { db, queries } = fakeSupabase([ok(optionRow), ok(locations)]);
+    expect(await loadServiceRow(db, CLIENT_ID, OPTION_ID)).toEqual({
+      id: OPTION_ID,
+      name: "Забор",
+      catalogName: "Забор старый",
+      active: true,
+      updatedAt: "2026-12-22T09:00:00+00:00",
+      tariffKind: "flat",
+      tariffParams: { price: 150 },
+      formDefaults: { points: { pickup: [], delivery: [SHOP] } },
+      clientName: "Клиент А",
+      locations: [{ id: SHOP, name: "Магазин", isPickup: true, isDropoff: false, active: false }],
+    });
+    expect(hasCall(queries[0], "eq", "id", OPTION_ID)).toBe(true);
+    expect(hasCall(queries[0], "eq", "client_id", CLIENT_ID)).toBe(true);
+    expect(hasCall(queries[1], "eq", "client_id", CLIENT_ID)).toBe(true);
+  });
+
+  it("returns null for a service that is not this client's", async () => {
+    const { db } = fakeSupabase([ok(null), ok(locations)]);
+    expect(await loadServiceRow(db, CLIENT_ID, OPTION_ID)).toBeNull();
   });
 });

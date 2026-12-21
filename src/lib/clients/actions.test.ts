@@ -542,6 +542,113 @@ describe("client points (step 4)", () => {
   });
 });
 
+describe("editing a client service (step 4)", () => {
+  const OPTION_ID = "33333333-3333-4333-8333-333333333333";
+  const SHOP = "44444444-4444-4444-8444-444444444444";
+  const OLD = "66666666-6666-4666-8666-666666666666";
+  const UPDATED_AT = "2026-12-22T09:00:00.123456+00:00";
+  const optionRow = (formDefaults: unknown = { points: { pickup: [], delivery: [SHOP] } }) =>
+    ok({
+      id: OPTION_ID,
+      custom_name: null,
+      active: true,
+      updated_at: UPDATED_AT,
+      tariff_kind: "flat",
+      tariff_params: { price: 150 },
+      form_defaults: formDefaults,
+      service_options: { name: "Забор" },
+      clients: { name: "Клиент А" },
+    });
+  const LOCATIONS = ok([
+    { id: SHOP, name: "Магазин", is_pickup: true, is_dropoff: false, active: true },
+    { id: OLD, name: "Старый", is_pickup: true, is_dropoff: true, active: false },
+  ]);
+  const edit = (over: Record<string, unknown> = {}) => ({
+    name: "Забор",
+    points: { pickup: [], delivery: [SHOP, OLD] },
+    option: { tariffKind: "flat", price: "170", deliveryLocationId: SHOP },
+    updatedAt: UPDATED_AT,
+    ...over,
+  });
+
+  it("opens the service with the slots and all points of the client", async () => {
+    useDb([optionRow(), LOCATIONS, SLOTS]);
+    expect(await actions.loadServiceForm(initData(), CLIENT_ID, OPTION_ID)).toMatchObject({
+      status: "ok",
+      clientName: "Клиент А",
+      service: { id: OPTION_ID, name: "Забор", hasRoles: true, updatedAt: UPDATED_AT },
+      form: { option: { tariffKind: "flat", price: "150" } },
+      locations: [{ id: SHOP }, { id: OLD, active: false }],
+    });
+    useDb([ok(null), LOCATIONS, SLOTS]);
+    expect(await actions.loadServiceForm(initData(), CLIENT_ID, OPTION_ID)).toEqual({ status: "error", code: "not_found" });
+    expect(await actions.loadServiceForm(initData(), CLIENT_ID, "x")).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("saves the service only if nobody changed it since the form was loaded", async () => {
+    const queries = useDb([optionRow(), LOCATIONS, SLOTS, ok([{ id: OPTION_ID }])]);
+    expect(await actions.updateClientService(initData(), CLIENT_ID, OPTION_ID, edit())).toEqual({ status: "ok" });
+    expect(argsOf(queries[3], "update")).toEqual([
+      {
+        custom_name: null,
+        tariff_kind: "flat",
+        tariff_params: { price: 170 },
+        // Роль отключённой точки сохраняется: включённая точка вернётся в услугу.
+        form_defaults: { deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP, OLD] } },
+        updated_by_tg_id: 100,
+        updated_at: expect.any(String),
+      },
+    ]);
+    expect(hasCall(queries[3], "eq", "id", OPTION_ID)).toBe(true);
+    expect(hasCall(queries[3], "eq", "client_id", CLIENT_ID)).toBe(true);
+    expect(hasCall(queries[3], "eq", "updated_at", UPDATED_AT)).toBe(true);
+  });
+
+  it("answers conflict when another admin saved first", async () => {
+    useDb([optionRow(), LOCATIONS, SLOTS, ok([])]);
+    expect(await actions.updateClientService(initData(), CLIENT_ID, OPTION_ID, edit())).toEqual({ status: "error", code: "conflict" });
+    const queries = useDb([optionRow(), LOCATIONS, SLOTS]);
+    expect(await actions.updateClientService(initData(), CLIENT_ID, OPTION_ID, edit({ updatedAt: "2026-12-22T08:00:00+00:00" }))).toEqual({
+      status: "error",
+      code: "conflict",
+    });
+    expect(queries).toHaveLength(3);
+  });
+
+  it("does not take roles for a service that has none: its points go by their kind", async () => {
+    const queries = useDb([optionRow({ pickupLocationId: SHOP }), LOCATIONS, SLOTS, ok([{ id: OPTION_ID }])]);
+    const option = { tariffKind: "flat", price: "170", pickupLocationId: SHOP };
+    expect(await actions.updateClientService(initData(), CLIENT_ID, OPTION_ID, edit({ option }))).toEqual({ status: "ok" });
+    expect(argsOf(queries[3], "update")?.[0]).toMatchObject({ form_defaults: { pickupLocationId: SHOP } });
+    expect(JSON.stringify(argsOf(queries[3], "update"))).not.toContain("points");
+  });
+
+  it("writes nothing on a wrong field and answers not_found for another client's service", async () => {
+    const queries = useDb([optionRow(), LOCATIONS, SLOTS]);
+    expect(await actions.updateClientService(initData(), CLIENT_ID, OPTION_ID, edit({ name: " " }))).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { name: "required" },
+    });
+    expect(queries).toHaveLength(3);
+    useDb([ok(null), LOCATIONS, SLOTS]);
+    expect(await actions.updateClientService(initData(), CLIENT_ID, OPTION_ID, edit())).toEqual({ status: "error", code: "not_found" });
+  });
+
+  it("disables a service with the same guard as a point", async () => {
+    const queries = useDb([ok([{ updated_at: "2026-12-22T10:00:00.000+00:00" }])]);
+    expect(await actions.setServiceActive(initData(), CLIENT_ID, OPTION_ID, false, UPDATED_AT)).toEqual({
+      status: "ok",
+      active: false,
+      updatedAt: "2026-12-22T10:00:00.000+00:00",
+    });
+    expect(queries[0][0]).toEqual(["from", "client_options"]);
+    expect(hasCall(queries[0], "eq", "updated_at", UPDATED_AT)).toBe(true);
+    useDb([ok([]), ok({ id: OPTION_ID })]);
+    expect(await actions.setServiceActive(initData(), CLIENT_ID, OPTION_ID, true, UPDATED_AT)).toEqual({ status: "error", code: "conflict" });
+  });
+});
+
 describe("leads", () => {
   const row = {
     ...LEAD_ROW,

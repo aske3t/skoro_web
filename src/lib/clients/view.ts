@@ -71,6 +71,8 @@ export type OptionView = {
   delivery: string | null;
   /** Названия точек по ролям в этой услуге (P-59); `null` — действует тип самих точек. */
   points: { pickup: string[]; delivery: string[] } | null;
+  /** Последняя правка — для «Отключить / Включить» (ADR-0007 §3). */
+  updatedAt: string;
 };
 
 export type ClientCardData = {
@@ -89,6 +91,33 @@ export type ClientCardData = {
 
 /** Включённая точка клиента для формы услуги: своя цена и «по умолчанию» (ADR-0008 §8). */
 export type ServiceLocationView = { id: string; name: string; isPickup: boolean; isDropoff: boolean };
+
+/** Точка в правке услуги: и отключённые — их роли и цены сохраняются до включения. */
+export type EditLocationView = ServiceLocationView & { active: boolean };
+
+/** Поля тарифа как в форме: цены строками («220,50»), пустая строка — «не задано». */
+export type OptionFormView = {
+  tariffKind: "slot_table" | "flat";
+  price: string;
+  prices: Record<string, string>;
+  locationPrices: Record<string, Record<string, string>>;
+  pickupLocationId: string;
+  buyoutFee: string;
+  buyoutLimit: string;
+  deliveryLocationId: string;
+};
+
+/**
+ * Правка услуги. `hasRoles` — у услуги свои роли точек (P-59, «➕ Услуга»); без них «Откуда» и
+ * «Куда» берутся из типа точек. `tariffValid: false` — тариф заполнен с ошибкой, форма — как прочиталась.
+ */
+export type ServiceEditView = {
+  clientName: string;
+  service: { id: string; name: string; active: boolean; updatedAt: string; hasRoles: boolean; tariffValid: boolean };
+  form: { name: string; points: { pickup: string[]; delivery: string[] }; option: OptionFormView };
+  locations: EditLocationView[];
+  slots: SlotView[];
+};
 
 /** Слот каталога: поле цены в тарифе. */
 export type SlotView = { slug: string; label: string; basePrice: number };

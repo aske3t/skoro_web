@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildServicePayload, parseNewService, serviceErrorCode } from "./service";
+import {
+  buildServicePayload,
+  buildServiceUpdate,
+  optionFormOf,
+  parseNewService,
+  parseServiceEdit,
+  serviceErrorCode,
+  serviceEditView,
+} from "./service";
 
 const CLIENT = "00000000-0000-4000-8000-000000000001";
 const SERVICE = "00000000-0000-4000-8000-000000000002";
@@ -96,5 +104,143 @@ describe("serviceErrorCode", () => {
   it("maps a missing client and hides the rest", () => {
     expect(serviceErrorCode({ message: "client_not_found" })).toBe("not_found");
     expect(serviceErrorCode({ message: "duplicate key value" })).toBe("server_error");
+  });
+});
+
+const UPDATED_AT = "2026-12-22T10:00:00.123456+00:00";
+// Форма правки — та же, что у «➕ Услуга», без `id` и с временем загрузки.
+const edit = (over: Record<string, unknown> = {}) => ({ ...form(over), id: undefined, updatedAt: UPDATED_AT });
+
+describe("parseServiceEdit", () => {
+  it("reads a service with its own point roles, as «➕ Услуга» does", () => {
+    expect(parseServiceEdit(edit(), SLOTS, LOCATIONS, true)).toEqual({
+      ok: true,
+      updatedAt: UPDATED_AT,
+      data: {
+        name: "Забор",
+        option: {
+          tariffKind: "flat",
+          tariffParams: { price: 150, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
+          formDefaults: { deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP] } },
+        },
+      },
+    });
+  });
+
+  it("checks a service without roles against the point kinds and does not give it roles", () => {
+    const option = { tariffKind: "slot_table", prices: { express: "200", slot_day: "150" }, pickupLocationId: SHOP, deliveryLocationId: DEPOT };
+    expect(parseServiceEdit(edit({ points: { pickup: [DEPOT], delivery: [] }, option }), SLOTS, LOCATIONS, false)).toEqual({
+      ok: true,
+      updatedAt: UPDATED_AT,
+      data: {
+        name: "Забор",
+        option: {
+          tariffKind: "slot_table",
+          tariffParams: { default: { express: 200, slot_day: 150 } },
+          formDefaults: { pickupLocationId: SHOP, deliveryLocationId: DEPOT },
+        },
+      },
+    });
+    const wrong = { ...option, pickupLocationId: DEPOT };
+    expect(parseServiceEdit(edit({ option: wrong }), SLOTS, LOCATIONS, false)).toEqual({
+      ok: false,
+      code: "validation",
+      fieldErrors: { "option.pickupLocationId": "invalid" },
+    });
+  });
+
+  it("refuses a form without the load time", () => {
+    expect(parseServiceEdit({ ...edit(), updatedAt: undefined }, SLOTS, LOCATIONS, true)).toEqual({ ok: false, code: "conflict" });
+  });
+
+  it("returns field errors together", () => {
+    expect(parseServiceEdit(edit({ name: "", points: { pickup: ["x"], delivery: [] } }), SLOTS, LOCATIONS, true)).toMatchObject({
+      ok: false,
+      code: "validation",
+      fieldErrors: { name: "required", points: "invalid" },
+    });
+  });
+});
+
+describe("buildServiceUpdate", () => {
+  const data = {
+    name: "Забор",
+    option: {
+      tariffKind: "flat" as const,
+      tariffParams: { price: 150 },
+      formDefaults: { deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP] } },
+    },
+  };
+
+  it("writes the columns of client_options and keeps a default address set through SQL", () => {
+    expect(buildServiceUpdate(data, { catalogName: "Забор старый", formDefaults: { pickupAddress: "Brno 1", pickupLocationId: DEPOT } }, { telegramId: 100 })).toEqual({
+      custom_name: "Забор",
+      tariff_kind: "flat",
+      tariff_params: { price: 150 },
+      form_defaults: { pickupAddress: "Brno 1", deliveryLocationId: SHOP, points: { pickup: [], delivery: [SHOP] } },
+      updated_by_tg_id: 100,
+    });
+  });
+
+  it("stores no own name when it is the catalog name", () => {
+    expect(buildServiceUpdate(data, { catalogName: "Забор", formDefaults: {} }, { telegramId: 100 }).custom_name).toBeNull();
+  });
+});
+
+describe("optionFormOf", () => {
+  it("fills the tariff fields from a price table with point prices and a buyout", () => {
+    const params = { default: { express: 200, slot_day: 150.5 }, byLocation: { [SHOP]: { express: 180 } }, extras: { buyoutFee: 50, buyoutLimit: 3000 } };
+    expect(optionFormOf("slot_table", params, { pickupLocationId: SHOP, points: { pickup: [SHOP], delivery: [] } })).toEqual({
+      tariffKind: "slot_table",
+      price: "",
+      prices: { express: "200", slot_day: "150,5" },
+      locationPrices: { [SHOP]: { express: "180" } },
+      pickupLocationId: SHOP,
+      deliveryLocationId: "",
+      buyoutFee: "50",
+      buyoutLimit: "3000",
+    });
+  });
+
+  it("fills a flat price and survives broken settings", () => {
+    expect(optionFormOf("flat", { price: 150 }, { deliveryLocationId: DEPOT })).toMatchObject({
+      tariffKind: "flat",
+      price: "150",
+      prices: {},
+      deliveryLocationId: DEPOT,
+    });
+    expect(optionFormOf("секрет", "x", null)).toMatchObject({ tariffKind: "slot_table", prices: {}, pickupLocationId: "" });
+  });
+});
+
+describe("serviceEditView", () => {
+  const row = {
+    id: SERVICE,
+    name: "Забор",
+    catalogName: "Забор",
+    active: true,
+    updatedAt: UPDATED_AT,
+    tariffKind: "flat",
+    tariffParams: { price: 150 },
+    formDefaults: { points: { pickup: [], delivery: [SHOP] } },
+    clientName: "Клиент А",
+    locations: [{ id: SHOP, name: "Магазин", isPickup: true, isDropoff: false, active: true }],
+  };
+  const slots = [{ slug: "express", label: "Экспресс", basePrice: 200 }];
+
+  it("gives the form the service as it is, with its roles", () => {
+    expect(serviceEditView(row, slots)).toEqual({
+      clientName: "Клиент А",
+      service: { id: SERVICE, name: "Забор", active: true, updatedAt: UPDATED_AT, hasRoles: true, tariffValid: true },
+      form: { name: "Забор", points: { pickup: [], delivery: [SHOP] }, option: optionFormOf("flat", { price: 150 }, row.formDefaults) },
+      locations: row.locations,
+      slots,
+    });
+  });
+
+  it("tells a service without roles and a broken tariff", () => {
+    const view = serviceEditView({ ...row, formDefaults: {}, tariffKind: "slot_table", tariffParams: { default: { night: 1 } } }, slots);
+    expect(view.service).toMatchObject({ hasRoles: false, tariffValid: false });
+    expect(view.form.points).toEqual({ pickup: [], delivery: [] });
   });
 });

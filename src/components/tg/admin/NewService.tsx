@@ -2,15 +2,29 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition, type FormEvent } from "react";
-import { addClientService, loadNewServiceForm, type AddServiceState } from "@/lib/clients/actions";
+import { useCallback, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import {
+  addClientService,
+  loadNewServiceForm,
+  loadServiceForm,
+  updateClientService,
+  type AddServiceState,
+} from "@/lib/clients/actions";
 import { SERVICE_NAME_MAX, type ClientFieldErrors } from "@/lib/clients/constants";
 import type { ServiceLocationView, SlotView } from "@/lib/clients/view";
 import { AdminError, useAdminData, useInitData } from "./AdminShell";
 import { CheckGroup, FieldError, TextField } from "./fields";
 import { initialServiceState, withPointRole, withRoles, type ServiceState } from "./service-state";
 import { TariffFields } from "./TariffFields";
-import { Hint, primaryButton, Section, textButton } from "./ui";
+import { ErrorNote, Hint, primaryButton, Section, StatusMark, textButton } from "./ui";
+
+function BackLink({ clientId }: { clientId: string }) {
+  return (
+    <Link href={`/tg/admin/clients/${clientId}`} className={`mb-3 inline-block ${textButton}`}>
+      ← Карточка клиента
+    </Link>
+  );
+}
 
 /**
  * «➕ Услуга» в карточке клиента (ADR-0008 §8): своё название и тариф на форме «Доставка по городу».
@@ -18,36 +32,103 @@ import { Hint, primaryButton, Section, textButton } from "./ui";
  */
 export function NewService({ clientId }: { clientId: string }) {
   const state = useAdminData(loadNewServiceForm, clientId);
+  // `id` выдаёт форма: повторное нажатие не создаст вторую услугу.
+  const [id] = useState(() => crypto.randomUUID());
   return (
     <>
-      <Link href={`/tg/admin/clients/${clientId}`} className={`mb-3 inline-block ${textButton}`}>
-        ← Карточка клиента
-      </Link>
+      <BackLink clientId={clientId} />
       {!state && <Hint>Загружаем…</Hint>}
       {state?.status === "error" && <AdminError code={state.code} />}
       {state?.status === "ok" && (
-        <ServiceForm clientId={clientId} clientName={state.clientName} slots={state.slots} locations={state.locations} />
+        <ServiceForm
+          heading="Новая услуга"
+          clientId={clientId}
+          clientName={state.clientName}
+          slots={state.slots}
+          locations={state.locations}
+          initial={initialServiceState()}
+          ownRoles
+          nameHint="Так услугу увидят в «Новый заказ», например «Забор». Форма — как у доставки по городу."
+          submitLabel="Добавить услугу"
+          save={(initData, form) => addClientService(initData, clientId, { id, ...form })}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * «✏️ Изменить» у услуги (шаг 4): название, роли точек, тариф и выкуп. Отключённые точки видны с
+ * пометкой: их роли и цены сохраняются до включения. Чужая правка после загрузки — «откройте заново».
+ */
+export function EditService({ clientId, optionId }: { clientId: string; optionId: string }) {
+  // Стабильная ссылка: `useAdminData` запрашивает заново при каждой новой функции.
+  const load = useCallback((initData: string, id: string) => loadServiceForm(initData, clientId, id), [clientId]);
+  const state = useAdminData(load, optionId);
+  return (
+    <>
+      <BackLink clientId={clientId} />
+      {!state && <Hint>Загружаем…</Hint>}
+      {state?.status === "error" && <AdminError code={state.code} />}
+      {state?.status === "ok" && (
+        <ServiceForm
+          heading="Услуга"
+          mark={state.service.active ? undefined : "Отключена"}
+          clientId={clientId}
+          clientName={state.clientName}
+          slots={state.slots}
+          locations={state.locations.map((location) =>
+            location.active ? location : { ...location, name: `${location.name} (отключена)` },
+          )}
+          initial={state.form}
+          ownRoles={state.service.hasRoles}
+          notice={
+            !state.service.tariffValid && (
+              <ErrorNote>Тариф был заполнен с ошибкой: проверьте цены. До исправления заказать эту услугу нельзя.</ErrorNote>
+            )
+          }
+          nameHint="Так услугу увидят в «Новый заказ». Прошлые заказы тоже покажут новое название."
+          submitLabel="Сохранить"
+          save={(initData, form) =>
+            updateClientService(initData, clientId, optionId, { ...form, updatedAt: state.service.updatedAt })
+          }
+        />
       )}
     </>
   );
 }
 
 function ServiceForm({
+  heading,
+  mark,
   clientId,
   clientName,
   slots,
   locations,
+  initial,
+  ownRoles,
+  notice,
+  nameHint,
+  submitLabel,
+  save,
 }: {
+  heading: string;
+  mark?: string;
   clientId: string;
   clientName: string;
   slots: SlotView[];
   locations: ServiceLocationView[];
+  initial: ServiceState;
+  /** Свои роли точек в услуге (P-59). Без них «Откуда» и «Куда» — по «Что здесь» у самих точек. */
+  ownRoles: boolean;
+  notice?: ReactNode;
+  nameHint: string;
+  submitLabel: string;
+  save: (initData: string, form: ServiceState) => Promise<AddServiceState>;
 }) {
   const initData = useInitData();
   const router = useRouter();
-  // `id` выдаёт форма: повторное нажатие не создаст вторую услугу.
-  const [id] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState<ServiceState>(initialServiceState);
+  const [form, setForm] = useState<ServiceState>(initial);
   const [errors, setErrors] = useState<ClientFieldErrors>({});
   const [failure, setFailure] = useState<Exclude<AddServiceState, { status: "ok" }> | null>(null);
   const [pending, startTransition] = useTransition();
@@ -61,9 +142,7 @@ function ServiceForm({
     event.preventDefault();
     if (pending) return;
     startTransition(async () => {
-      const result = await addClientService(initData, clientId, { id, ...form }).catch(
-        (): AddServiceState => ({ status: "error", code: "server_error" }),
-      );
+      const result = await save(initData, form).catch((): AddServiceState => ({ status: "error", code: "server_error" }));
       if (result.status === "ok") {
         router.replace(`/tg/admin/clients/${clientId}`);
         return;
@@ -73,16 +152,22 @@ function ServiceForm({
     });
   }
 
+  const tariffLocations = ownRoles ? withRoles(locations, form.points) : locations;
+
   return (
     <form onSubmit={submit} noValidate>
-      <h1 className="break-words text-xl font-semibold">Новая услуга</h1>
+      <div className="flex items-baseline justify-between gap-3">
+        <h1 className="min-w-0 break-words text-xl font-semibold">{heading}</h1>
+        {mark && <StatusMark>{mark}</StatusMark>}
+      </div>
       <p className="mt-0.5 text-sm">{clientName}</p>
+      {notice && <div className="mt-3">{notice}</div>}
 
       <Section title="Услуга">
         <TextField
           name="name"
           label="Название для клиента"
-          hint="Так услугу увидят в «Новый заказ», например «Забор». Форма — как у доставки по городу."
+          hint={nameHint}
           value={form.name}
           maxLength={SERVICE_NAME_MAX}
           error={errors.name}
@@ -94,7 +179,9 @@ function ServiceForm({
       </Section>
 
       <Section title="Точки в этой услуге">
-        {locations.length === 0 ? (
+        {!ownRoles ? (
+          <Hint>«Откуда» и «Куда» в этой услуге — по флажкам «Что здесь» у самих точек: «✏️ Изменить» у точки в карточке.</Hint>
+        ) : locations.length === 0 ? (
           <Hint>Точек нет: адреса «Откуда» и «Куда» клиент вводит в заказе сам.</Hint>
         ) : (
           <div className="space-y-4">
@@ -134,9 +221,10 @@ function ServiceForm({
         <TariffFields
           option={form.option}
           slots={slots}
-          locations={withRoles(locations, form.points)}
+          locations={tariffLocations}
           errors={errors}
-          deliveryDefault
+          // Без своих ролей подсказка «отметьте выше» не к месту: «Куда» — только если пункты приёма уже есть.
+          deliveryDefault={ownRoles || tariffLocations.some((location) => location.isDropoff)}
           onChange={(change, touched) => {
             setForm((prev) => ({ ...prev, option: { ...prev.option, ...change } }));
             clear(touched);
@@ -151,7 +239,7 @@ function ServiceForm({
       )}
       {failure && <AdminError code={failure.code} />}
       <button type="submit" disabled={pending} className={`mt-6 ${primaryButton}`}>
-        {pending ? "Сохраняем…" : "Добавить услугу"}
+        {pending ? "Сохраняем…" : submitLabel}
       </button>
     </form>
   );

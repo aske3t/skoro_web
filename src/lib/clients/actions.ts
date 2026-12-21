@@ -23,11 +23,20 @@ import {
   loadClientName,
   loadLeadStart,
   loadLocationEdit,
+  loadServiceRow,
   loadServiceStart,
   loadSlots,
   toLeadView,
 } from "./queries.ts";
-import { buildServicePayload, parseNewService, serviceErrorCode } from "./service.ts";
+import {
+  buildServicePayload,
+  buildServiceUpdate,
+  hasOwnRoles,
+  parseNewService,
+  parseServiceEdit,
+  serviceEditView,
+  serviceErrorCode,
+} from "./service.ts";
 import { isUuid, parseLeadStart } from "./start-param.ts";
 import type {
   ClientCardData,
@@ -35,6 +44,7 @@ import type {
   LeadDraft,
   LeadView,
   LocationEditView,
+  ServiceEditView,
   ServiceLocationView,
   SlotView,
 } from "./view.ts";
@@ -283,12 +293,43 @@ export async function updateLocation(
   });
 }
 
-export type LocationActiveState = { status: "ok"; active: boolean; updatedAt: string } | AdminError;
+export type ActiveState = { status: "ok"; active: boolean; updatedAt: string } | AdminError;
 
 /**
- * «Отключить / Включить» точку — один `update` с проверкой `updated_at` (ADR-0007 §3). Отключённую
- * точку форма заказа не показывает, а заказ с ней отклоняется (`loadClientLocations`). Цены точки
- * в тарифе остаются: включённая точка вернётся с ними.
+ * «Отключить / Включить» — один `update` с проверкой `updated_at` (ADR-0007 §3): ноль строк —
+ * строку изменил другой админ или её нет.
+ */
+async function switchActive(
+  db: AdminClient,
+  table: "client_locations" | "client_options",
+  ids: { clientId: string; id: string },
+  active: boolean,
+  updatedAt: string,
+  admin: { telegramId: number },
+): Promise<ActiveState> {
+  if (!isUuid(ids.clientId) || !isUuid(ids.id)) return { status: "error", code: "not_found" };
+  if (typeof active !== "boolean") return { status: "error", code: "validation" };
+  if (!isLoadTime(updatedAt)) return { status: "error", code: "conflict" };
+
+  const updated = await db
+    .from(table)
+    .update({ active, updated_at: new Date().toISOString(), updated_by_tg_id: admin.telegramId })
+    .eq("id", ids.id)
+    .eq("client_id", ids.clientId)
+    .eq("updated_at", updatedAt)
+    .select("updated_at");
+  if (updated.error) throw updated.error;
+  const [row] = updated.data;
+  if (row) return { status: "ok", active, updatedAt: row.updated_at };
+
+  const existing = await db.from(table).select("id").eq("id", ids.id).eq("client_id", ids.clientId).maybeSingle();
+  if (existing.error) throw existing.error;
+  return { status: "error", code: existing.data ? "conflict" : "not_found" };
+}
+
+/**
+ * Точка: отключённую форма заказа не показывает, а заказ с ней отклоняется (`loadClientLocations`).
+ * Цены точки в тарифе остаются: включённая точка вернётся с ними.
  */
 export async function setLocationActive(
   initData: string,
@@ -296,32 +337,75 @@ export async function setLocationActive(
   locationId: string,
   active: boolean,
   updatedAt: string,
-): Promise<LocationActiveState> {
-  return withAdmin<Exclude<LocationActiveState, AdminError>>(initData, "set location active", async (db, admin) => {
-    if (!isUuid(clientId) || !isUuid(locationId)) return { status: "error", code: "not_found" };
-    if (typeof active !== "boolean") return { status: "error", code: "validation" };
-    if (!isLoadTime(updatedAt)) return { status: "error", code: "conflict" };
+): Promise<ActiveState> {
+  return withAdmin<Exclude<ActiveState, AdminError>>(initData, "set location active", (db, admin) =>
+    switchActive(db, "client_locations", { clientId, id: locationId }, active, updatedAt, admin),
+  );
+}
 
-    const updated = await db
-      .from("client_locations")
-      .update({ active, updated_at: new Date().toISOString(), updated_by_tg_id: admin.telegramId })
-      .eq("id", locationId)
-      .eq("client_id", clientId)
-      .eq("updated_at", updatedAt)
-      .select("updated_at");
-    if (updated.error) throw updated.error;
-    const [row] = updated.data;
-    if (row) return { status: "ok", active, updatedAt: row.updated_at };
+export type ServiceFormState = ({ status: "ok" } & ServiceEditView) | AdminError;
 
-    const existing = await db
-      .from("client_locations")
-      .select("id")
-      .eq("id", locationId)
-      .eq("client_id", clientId)
-      .maybeSingle();
-    if (existing.error) throw existing.error;
-    return { status: "error", code: existing.data ? "conflict" : "not_found" };
+/** Правка услуги: как сейчас в базе, со слотами и всеми точками клиента. */
+export async function loadServiceForm(initData: string, clientId: string, optionId: string): Promise<ServiceFormState> {
+  return withAdmin<Exclude<ServiceFormState, AdminError>>(initData, "load service", async (db) => {
+    if (!isUuid(clientId) || !isUuid(optionId)) return { status: "error", code: "not_found" };
+    const [row, slots] = await Promise.all([loadServiceRow(db, clientId, optionId), loadSlots(db)]);
+    return row ? { status: "ok", ...serviceEditView(row, slots) } : { status: "error", code: "not_found" };
   });
+}
+
+/**
+ * Правка услуги: название, роли точек (только у услуги со своими ролями, P-59), тариф и выкуп.
+ * Один `update` строки `client_options` с проверкой `updated_at`. Новые цены — со следующего
+ * заказа: прошлые заказы хранят свою цену.
+ */
+export async function updateClientService(
+  initData: string,
+  clientId: string,
+  optionId: string,
+  raw: unknown,
+): Promise<AddServiceState> {
+  return withAdmin<{ status: "ok" }, Exclude<AddServiceState, { status: "ok" }>>(
+    initData,
+    "update client service",
+    async (db, admin) => {
+      if (!isUuid(clientId) || !isUuid(optionId)) return { status: "error", code: "not_found" };
+      const [row, slots] = await Promise.all([loadServiceRow(db, clientId, optionId), loadSlots(db)]);
+      if (!row) return { status: "error", code: "not_found" };
+
+      const parsed = parseServiceEdit(raw, slots.map((slot) => slot.slug), row.locations, hasOwnRoles(row.formDefaults));
+      if (!parsed.ok) {
+        return parsed.code === "validation"
+          ? { status: "error", code: "validation", fieldErrors: parsed.fieldErrors }
+          : { status: "error", code: "conflict" };
+      }
+      // Роли и тариф проверены по строке, прочитанной сейчас; другая — правка другого админа.
+      if (parsed.updatedAt !== row.updatedAt) return { status: "error", code: "conflict" };
+
+      const updated = await db
+        .from("client_options")
+        .update({ ...buildServiceUpdate(parsed.data, row, admin), updated_at: new Date().toISOString() })
+        .eq("id", optionId)
+        .eq("client_id", clientId)
+        .eq("updated_at", parsed.updatedAt)
+        .select("id");
+      if (updated.error) throw updated.error;
+      return updated.data.length > 0 ? { status: "ok" } : { status: "error", code: "conflict" };
+    },
+  );
+}
+
+/** Услуга: отключённой нет в «Новый заказ», заказ из открытой формы отклоняется (`loadClientOption`). */
+export async function setServiceActive(
+  initData: string,
+  clientId: string,
+  optionId: string,
+  active: boolean,
+  updatedAt: string,
+): Promise<ActiveState> {
+  return withAdmin<Exclude<ActiveState, AdminError>>(initData, "set service active", (db, admin) =>
+    switchActive(db, "client_options", { clientId, id: optionId }, active, updatedAt, admin),
+  );
 }
 
 export type LeadListState = { status: "ok"; leads: LeadView[] } | AdminError;

@@ -2,6 +2,7 @@ import type { AdminClient } from "../supabase/admin.ts";
 import type { QuestionLead } from "../leads/question-leads.ts";
 import { pointRolesOf } from "../options/points.ts";
 import { locationRefs } from "./location.ts";
+import type { ServiceRow } from "./service.ts";
 import { describeTariff } from "./tariff-view.ts";
 import type {
   ClientCardData,
@@ -92,7 +93,7 @@ export async function loadClientCard(db: AdminClient, clientId: string, now = ne
         "id, name, type, ico, email, phone, default_payment_method, status, " +
           "client_contacts(id, name, phone, email, status, telegram_user_id, invite_expires_at), " +
           `client_locations(${LOCATION_COLUMNS}), ` +
-          "client_options(id, custom_name, active, tariff_kind, tariff_params, form_defaults, service_options(name))",
+          "client_options(id, custom_name, active, tariff_kind, tariff_params, form_defaults, updated_at, service_options(name))",
       )
       .eq("id", clientId)
       .order("created_at", { referencedTable: "client_contacts" })
@@ -130,6 +131,7 @@ export async function loadClientCard(db: AdminClient, clientId: string, now = ne
       pickup: pickupOf(option.form_defaults, row.client_locations),
       delivery: deliveryOf(option.form_defaults, row.client_locations),
       points: pointsOf(option.form_defaults, row.client_locations),
+      updatedAt: option.updated_at,
     })),
   };
 }
@@ -160,6 +162,7 @@ type ClientRow = {
     tariff_kind: string;
     tariff_params: unknown;
     form_defaults: unknown;
+    updated_at: string;
     service_options: { name: string };
   }[];
 };
@@ -193,6 +196,61 @@ export async function loadLocationEdit(
     formDefaults: option.form_defaults,
   }));
   return { clientName: clients.name, location: toLocationView(location), refs: locationRefs(options, locationId) };
+}
+
+type ServiceOptionRow = {
+  id: string;
+  custom_name: string | null;
+  active: boolean;
+  updated_at: string;
+  tariff_kind: string;
+  tariff_params: unknown;
+  form_defaults: unknown;
+  service_options: { name: string };
+  clients: { name: string };
+};
+
+/**
+ * Услуга клиента для правки и все его точки — отключённые тоже: их роли и цены в услуге остаются
+ * до включения. `null` — у клиента такой услуги нет.
+ */
+export async function loadServiceRow(db: AdminClient, clientId: string, optionId: string): Promise<ServiceRow | null> {
+  const [option, locations] = await Promise.all([
+    db
+      .from("client_options")
+      .select("id, custom_name, active, updated_at, tariff_kind, tariff_params, form_defaults, service_options(name), clients(name)")
+      .eq("id", optionId)
+      .eq("client_id", clientId)
+      .returns<ServiceOptionRow[]>()
+      .maybeSingle(),
+    db
+      .from("client_locations")
+      .select("id, name, is_pickup, is_dropoff, active")
+      .eq("client_id", clientId)
+      .order("created_at"),
+  ]);
+  if (option.error) throw option.error;
+  if (locations.error) throw locations.error;
+  if (!option.data) return null;
+  const row = option.data;
+  return {
+    id: row.id,
+    name: row.custom_name ?? row.service_options.name,
+    catalogName: row.service_options.name,
+    active: row.active,
+    updatedAt: row.updated_at,
+    tariffKind: row.tariff_kind,
+    tariffParams: row.tariff_params,
+    formDefaults: row.form_defaults,
+    clientName: row.clients.name,
+    locations: locations.data.map((location) => ({
+      id: location.id,
+      name: location.name,
+      isPickup: location.is_pickup,
+      isDropoff: location.is_dropoff,
+      active: location.active,
+    })),
+  };
 }
 
 /** Имя клиента для «➕ Точка»; `null` — клиента нет. */

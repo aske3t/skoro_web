@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition, type ReactNode } from "react";
-import { inviteContact, loadClient, setLocationActive } from "@/lib/clients/actions";
+import { inviteContact, loadClient, setLocationActive, setServiceActive, type ActiveState } from "@/lib/clients/actions";
 import type { ClientAdminErrorCode } from "@/lib/clients/constants";
 import type { ClientCardData, ContactView, LocationView, OptionView, TariffLine } from "@/lib/clients/view";
 import { askConfirm } from "../telegram-web-app";
@@ -72,7 +72,7 @@ function Card({ client }: { client: ClientCardData }) {
       <Section title="Услуги и тарифы">
         <Items empty="Услуг нет: заказать клиент не сможет.">
           {client.options.map((option) => (
-            <Option key={option.id} option={option} />
+            <OptionItem key={option.id} clientId={client.id} option={option} />
           ))}
         </Items>
         <Link href={`/tg/admin/clients/${client.id}/services/new`} className={`mt-2 inline-block ${textButton}`}>
@@ -131,33 +131,55 @@ function Telegram({ contact, clientActive }: { contact: ContactView; clientActiv
 }
 
 /**
- * Точка: «Изменить» и «Отключить / Включить» (удаления нет, ADR-0007 §3). Отключённой точки нет в
- * форме заказа ни в одной услуге; её цены в тарифе остаются до включения.
+ * «✏️ Изменить» и «Отключить / Включить» (удаления нет, ADR-0007 §3). Перед отключением — вопрос
+ * Telegram; запись — с проверкой `updated_at`: чужая правка после загрузки карточки даёт `conflict`.
  */
-function LocationItem({ clientId, location }: { clientId: string; location: LocationView }) {
+function Controls({
+  editHref,
+  row,
+  confirmText,
+  write,
+  onChange,
+}: {
+  editHref: string;
+  row: { active: boolean; updatedAt: string };
+  confirmText: string;
+  write: (initData: string, active: boolean, updatedAt: string) => Promise<ActiveState>;
+  onChange: (row: { active: boolean; updatedAt: string }) => void;
+}) {
   const initData = useInitData();
-  const [row, setRow] = useState({ active: location.active, updatedAt: location.updatedAt });
   const [error, setError] = useState<ClientAdminErrorCode | null>(null);
   const [pending, startTransition] = useTransition();
 
   async function toggle() {
     const active = !row.active;
-    if (
-      !active &&
-      !(await askConfirm(
-        `Отключить точку «${location.name}»? В новых заказах её не будет ни в одной услуге. Цены точки в тарифе сохранятся.`,
-      ))
-    ) {
-      return;
-    }
+    if (!active && !(await askConfirm(confirmText))) return;
     startTransition(async () => {
       setError(null);
-      const result = await setLocationActive(initData, clientId, location.id, active, row.updatedAt).catch(() => null);
-      if (result?.status === "ok") setRow({ active: result.active, updatedAt: result.updatedAt });
+      const result = await write(initData, active, row.updatedAt).catch(() => null);
+      if (result?.status === "ok") onChange({ active: result.active, updatedAt: result.updatedAt });
       else setError(result?.code ?? "server_error");
     });
   }
 
+  return (
+    <>
+      <div className="mt-2 flex flex-wrap gap-x-5">
+        <Link href={editHref} className={textButton}>
+          ✏️ Изменить
+        </Link>
+        <button type="button" disabled={pending} onClick={toggle} className={textButton}>
+          {pending ? "Сохраняем…" : row.active ? "Отключить" : "Включить"}
+        </button>
+      </div>
+      {error && <AdminError code={error} />}
+    </>
+  );
+}
+
+/** Точка. Отключённой нет в форме заказа ни в одной услуге; её цены в тарифе остаются до включения. */
+function LocationItem({ clientId, location }: { clientId: string; location: LocationView }) {
+  const [row, setRow] = useState({ active: location.active, updatedAt: location.updatedAt });
   return (
     <li className={`px-4 py-3 ${cardClass}`}>
       <Title name={location.name} mark={!row.active && "Отключена"} />
@@ -171,24 +193,24 @@ function LocationItem({ clientId, location }: { clientId: string; location: Loca
           {location.contactPhone && <Phone value={location.contactPhone} />}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-x-5">
-        <Link href={`/tg/admin/clients/${clientId}/locations/${location.id}`} className={textButton}>
-          ✏️ Изменить
-        </Link>
-        <button type="button" disabled={pending} onClick={toggle} className={textButton}>
-          {pending ? "Сохраняем…" : row.active ? "Отключить" : "Включить"}
-        </button>
-      </div>
-      {error && <AdminError code={error} />}
+      <Controls
+        editHref={`/tg/admin/clients/${clientId}/locations/${location.id}`}
+        row={row}
+        confirmText={`Отключить точку «${location.name}»? В новых заказах её не будет ни в одной услуге. Цены точки в тарифе сохранятся.`}
+        write={(initData, active, updatedAt) => setLocationActive(initData, clientId, location.id, active, updatedAt)}
+        onChange={setRow}
+      />
     </li>
   );
 }
 
-function Option({ option }: { option: OptionView }) {
+/** Услуга. Отключённой нет в «Новый заказ»; тариф и роли точек сохраняются до включения. */
+function OptionItem({ clientId, option }: { clientId: string; option: OptionView }) {
+  const [row, setRow] = useState({ active: option.active, updatedAt: option.updatedAt });
   const { tariff } = option;
   return (
     <li className={`px-4 py-3 ${cardClass}`}>
-      <Title name={option.name} mark={!option.active && "Отключена"} />
+      <Title name={option.name} mark={!row.active && "Отключена"} />
       {tariff.valid ? (
         <>
           <Prices lines={tariff.lines} />
@@ -216,6 +238,13 @@ function Option({ option }: { option: OptionView }) {
       )}
       {option.pickup && <p className={`mt-3 break-words text-sm ${hintClass}`}>Забор по умолчанию: {option.pickup}</p>}
       {option.delivery && <p className={`mt-1 break-words text-sm ${hintClass}`}>Куда по умолчанию: {option.delivery}</p>}
+      <Controls
+        editHref={`/tg/admin/clients/${clientId}/services/${option.id}`}
+        row={row}
+        confirmText={`Отключить услугу «${option.name}»? Клиент не увидит её в «Новый заказ». Прошлые заказы не изменятся.`}
+        write={(initData, active, updatedAt) => setServiceActive(initData, clientId, option.id, active, updatedAt)}
+        onChange={setRow}
+      />
     </li>
   );
 }
