@@ -123,6 +123,13 @@ export function TariffFields({
         </div>
       )}
 
+      {deliveryDefault && dropoffs.length === 0 && (
+        <Hint>
+          «Куда привозить по умолчанию» выбирается из пунктов приёма, а их у клиента нет. Для «Забора» отметьте у
+          точки «Привозим сюда»: правка точки в админке — позже, пока SQL из руководства.
+        </Hint>
+      )}
+
       {deliveryDefault && dropoffs.length > 0 && (
         <div>
           <label htmlFor="option.deliveryLocationId" className="mb-1 block text-sm">
