@@ -33,6 +33,7 @@ npm install
 npm run dev           # http://localhost:3000
 npm run build
 npm test              # vitest, тесты в src/**/*.test.ts
+npm run test:db       # миграции на PGlite, проверки в supabase/tests/ (P-57)
 npm run lint          # eslint .
 npx tsc --noEmit
 ```
