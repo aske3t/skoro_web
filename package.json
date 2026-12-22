@@ -11,7 +11,8 @@
     "test": "vitest run",
     "bot:dev": "node --env-file-if-exists=.env.local --conditions=react-server scripts/telegram-bot-dev.mts",
     "bot:commands": "node --env-file-if-exists=.env.local --conditions=react-server scripts/telegram-bot-commands.mts",
-    "bot:webhook": "node --env-file-if-exists=.env.local --conditions=react-server scripts/telegram-set-webhook.mts"
+    "bot:webhook": "node --env-file-if-exists=.env.local --conditions=react-server scripts/telegram-set-webhook.mts",
+    "test:db": "vitest run --config supabase/tests/vitest.config.mts"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.0.2",
@@ -26,6 +27,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@eslint/eslintrc": "^3.3.7",
     "@types/google.maps": "^3.64.0",
     "@types/node": "^22.10.2",
