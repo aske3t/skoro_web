@@ -6,6 +6,8 @@
 > **[Факт]** — видно в миграции или подтверждено запросом. **[Предп.]** — вывод. ⏳ — ожидает проверки владельцем.
 > Находки продублированы в [PROPOSALS.md](PROPOSALS.md) (P-14…P-21).
 
+> **Правило (P-57, с 2026-12-22): новая миграция приходит вместе с проверками в [`supabase/tests/`](../../supabase/tests/), команда `npm run test:db`.** Каждый файл проверок поднимает чистый PGlite, ставит заглушки Supabase ([`stubs.sql`](../../supabase/tests/stubs.sql): роли, `auth`, `pg_cron`, `pg_net`, Vault) и применяет всю цепочку `supabase/migrations/` по порядку имён; CI гоняет это отдельным заданием `test:db`. Новая таблица только для сервера — в список [`permissions.test.ts`](../../supabase/tests/permissions.test.ts), новая функция для `service_role` — туда же. Раздел аудита ниже ссылается на файл проверок своей миграции.
+
 ## 1. Матрица доступа
 
 **Общее для всех таблиц `public`.** **[Факт]**
@@ -126,7 +128,7 @@ where n.nspname = 'public';
 
 ## 8. Шаг 5.3 пилота: миграция `20261215120000_orders_sweep` (ADR-0006 §9, P-50)
 
-> **Статус на 2026-12-15: написана, к удалённой БД не применена.** Проверена на локальном Postgres (PGlite) со всей цепочкой миграций; `pg_cron`, `pg_net` и Vault там заменены заглушками, команда задачи выполнена отдельно (17 проверок).
+> **Статус на 2026-12-15: написана, к удалённой БД не применена.** Проверена на локальном Postgres (PGlite) со всей цепочкой миграций; `pg_cron`, `pg_net` и Vault там заменены заглушками, команда задачи выполнена отдельно (17 проверок). **2026-12-22:** задачи и команда обхода — [`orders-sweep.test.ts`](../../supabase/tests/orders-sweep.test.ts), права `order_declines` — [`permissions.test.ts`](../../supabase/tests/permissions.test.ts).
 
 | Объект | anon, authenticated | service_role |
 |---|---|---|
@@ -178,6 +180,8 @@ where n.nspname = 'public';
 
   Ожидается `true` в обоих столбцах только у `service_role`.
 
+- **Проверки в репозитории** (`npm run test:db`): права — [`permissions.test.ts`](../../supabase/tests/permissions.test.ts); атомарность, повтор с тем же `client.id`, `lead_not_found`, `lead_not_question`, `lead_already_linked`, `contacts_required`, заявка → `signed`, тип точки — [`admin-create-client.test.ts`](../../supabase/tests/admin-create-client.test.ts); статусы и заметки вопросов (§10, §11) — [`leads.test.ts`](../../supabase/tests/leads.test.ts); старые строки после миграций (§10–§12) — [`upgrade.test.ts`](../../supabase/tests/upgrade.test.ts). Одновременный вызов с двух соединений не проверяется: PGlite держит одно.
+
 ## 10. Статусы вопросов и заметка по точке: миграция `20261217100000_lead_stages_location_note` (P-54, P-55)
 
 - **[Факт]** Новых таблиц, функций, политик и прав нет. Добавлены колонка `client_locations.note` и три значения в `leads_status_check`.
@@ -199,7 +203,7 @@ where n.nspname = 'public';
 
 ## 13. Услуги клиента: миграция `20261221100000_client_services` (ADR-0008 §8, P-58)
 
-> **Статус на 2026-12-21: написана, к удалённой БД не применена.** На PGlite не проверялась: dev-зависимость — с согласия владельца (P-57, шаг 4а).
+> **Статус на 2026-12-21: написана, к удалённой БД не применена.** На PGlite не проверялась: dev-зависимость — с согласия владельца (P-57, шаг 4а). **2026-12-22:** проверена в `npm run test:db`, ссылки ниже.
 
 | Объект | anon, authenticated | service_role |
 |---|---|---|
@@ -221,9 +225,11 @@ where n.nspname = 'public';
 
   Ожидается `true` только у `service_role`.
 
+- **Проверки в репозитории** (`npm run test:db`, 2026-12-22): права — [`permissions.test.ts`](../../supabase/tests/permissions.test.ts); запись `service_options` с `client_id` и `client_options`, повтор с тем же `service.id`, `client_not_found`, `display_order` = максимум + 1, триггер `client_options_check_owner` — [`admin-add-client-service.test.ts`](../../supabase/tests/admin-add-client-service.test.ts).
+
 ## 14. Правка точки: миграция `20261221200000_location_edit` (шаг 4, P-56, P-60)
 
-> **Статус на 2026-12-21: написана, к удалённой БД не применена.** Проверена агентом на PGlite во временной папке (заглушки таблиц и ролей): чужая правка → `conflict`, чужая точка → `location_not_found`, снятый забор чистит только услуги без своих ролей точек, права ниже. В репозитории проверки нет — шаг 4а.
+> **Статус на 2026-12-21: написана, к удалённой БД не применена.** Проверена агентом на PGlite во временной папке (заглушки таблиц и ролей): чужая правка → `conflict`, чужая точка → `location_not_found`, снятый забор чистит только услуги без своих ролей точек, права ниже. **2026-12-22:** проверки перенесены в репозиторий — [`admin-update-location.test.ts`](../../supabase/tests/admin-update-location.test.ts) (`conflict`, `location_not_found`, чистка `byLocation`, `pickupLocationId`, `deliveryLocationId` только без `form_defaults.points`, `updated_at` и автор только у изменённых опций), права — [`permissions.test.ts`](../../supabase/tests/permissions.test.ts).
 
 | Объект | anon, authenticated | service_role |
 |---|---|---|
