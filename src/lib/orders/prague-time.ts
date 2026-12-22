@@ -75,3 +75,17 @@ export function pragueMinuteOfDay(date: Date): number {
 export function formatPragueDateTime(date: Date): string {
   return DISPLAY_FORMAT.format(date);
 }
+
+const QUARTER_MS = 15 * 60 * 1000;
+
+/**
+ * Время, которое форма предлагает в «Ко времени»: через час, вверх до четверти часа, в формате
+ * `datetime-local` по Праге. С готовым значением поле полное с первой правки — пустое поле с одной
+ * датой без часов браузер отдаёт как «ничего», и цену не посчитать.
+ */
+export function suggestedPragueLocal(now: Date): string {
+  const at = new Date(Math.ceil((now.getTime() + 60 * 60 * 1000) / QUARTER_MS) * QUARTER_MS);
+  const p = pragueParts(at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${p.year}-${two(p.month)}-${two(p.day)}T${two(p.hour)}:${two(p.minute)}`;
+}

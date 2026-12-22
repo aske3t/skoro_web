@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPragueDateTime, parsePragueLocal, pragueMinuteOfDay } from "./prague-time";
+import { formatPragueDateTime, parsePragueLocal, pragueMinuteOfDay, suggestedPragueLocal } from "./prague-time";
 
 describe("parsePragueLocal", () => {
   it("applies the winter and summer offsets", () => {
@@ -58,5 +58,20 @@ describe("pragueMinuteOfDay", () => {
 describe("formatPragueDateTime", () => {
   it("shows Prague time", () => {
     expect(formatPragueDateTime(new Date("2026-07-15T10:05:00Z"))).toBe("15.07.2026, 12:05");
+  });
+});
+
+describe("suggestedPragueLocal", () => {
+  it("offers an hour ahead, rounded up to a quarter, as a datetime-local value in Prague", () => {
+    // 10:07 UTC = 11:07 в Праге зимой → 12:07 → 12:15.
+    expect(suggestedPragueLocal(new Date("2026-12-22T10:07:00Z"))).toBe("2026-12-22T12:15");
+    // Ровно четверть часа не округляется.
+    expect(suggestedPragueLocal(new Date("2026-12-22T10:00:00Z"))).toBe("2026-12-22T12:00");
+  });
+
+  it("crosses midnight and reads back as the same moment", () => {
+    const value = suggestedPragueLocal(new Date("2026-07-15T21:50:00Z"));
+    expect(value).toBe("2026-07-16T01:00");
+    expect(parsePragueLocal(value)?.toISOString()).toBe("2026-07-15T23:00:00.000Z");
   });
 });

@@ -12,7 +12,9 @@ import {
 import { AddressInput } from "@/components/sections/AddressInput";
 import { PhoneInput } from "@/components/sections/PhoneInput";
 import { PhotoField } from "@/components/sections/PhotoField";
+import { latestRequest } from "./latest-request";
 import { MESSAGE_MAX, NAME_MAX } from "@/lib/leads/constants";
+import { suggestedPragueLocal } from "@/lib/orders/prague-time";
 import { BUYOUT_ORDER_REF_MAX, CITY_DELIVERY_LABELS as LABEL } from "@/lib/options/forms/constants";
 
 // Форма «Доставка по городу» в Mini App. Карточка формы — светлая, как форма заявки на сайте:
@@ -156,32 +158,33 @@ export function CityDeliveryOrder({
   const [summary, setSummary] = useState<[string, string][]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [pending, startTransition] = useTransition();
-  const requestRef = useRef(0);
 
   // Превью цены считает сервер тем же тарифом, что и заказ; клиент видит только свои цены.
+  // На сервере — не больше одного расчёта: Server Actions идут по очереди (latest-request.ts).
+  const [previews] = useState(() =>
+    latestRequest(
+      (input: { deliveryMode: string; deliveryAt: string; pickupLocationId: string; buyout: boolean }) =>
+        previewOrderPrice(initData, clientOptionId, input),
+      (): PriceStatus => ({ status: "error", code: "server_error" }),
+    ),
+  );
   const pickupLocationId = pickup ?? "";
   useEffect(() => {
-    const requestId = ++requestRef.current;
     if (mode === "at" && !at) {
       setPrice({ status: "idle" });
       return;
     }
     setPrice({ status: "checking" });
-    const timer = setTimeout(async () => {
-      try {
-        const result = await previewOrderPrice(initData, clientOptionId, {
-          deliveryMode: mode,
-          deliveryAt: at,
-          pickupLocationId,
-          buyout,
-        });
-        if (requestId === requestRef.current) setPrice(result);
-      } catch {
-        if (requestId === requestRef.current) setPrice({ status: "error", code: "server_error" });
-      }
-    }, PREVIEW_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [mode, at, pickupLocationId, buyout, initData, clientOptionId]);
+    const timer = setTimeout(
+      () => previews({ deliveryMode: mode, deliveryAt: at, pickupLocationId, buyout }, setPrice),
+      PREVIEW_DEBOUNCE_MS,
+    );
+    return () => {
+      clearTimeout(timer);
+      // Ответ по прежнему времени уже не нужен: иначе он мелькнул бы ценой вместо «Считаем…».
+      previews.cancel();
+    };
+  }, [mode, at, pickupLocationId, buyout, previews]);
 
   function clearErrors(...fields: string[]) {
     setErrors((prev) => {
@@ -370,7 +373,11 @@ export function CityDeliveryOrder({
               name="deliveryMode"
               value="at"
               checked={mode === "at"}
-              onChange={() => setMode("at")}
+              onChange={() => {
+                setMode("at");
+                // Готовое время вместо пустого поля: цена видна сразу, клиент правит часы или дату.
+                setAt((prev) => prev || suggestedPragueLocal(new Date()));
+              }}
               title="Ко времени"
               Icon={CalendarClock}
             />
