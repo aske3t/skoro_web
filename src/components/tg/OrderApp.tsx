@@ -4,6 +4,7 @@ import Script from "next/script";
 import { useRef, useState } from "react";
 import { loadOrderForm, type MiniAppErrorCode, type OrderFormData } from "@/app/tg/actions";
 import { CityDeliveryOrder } from "./CityDeliveryOrder";
+import { TaskOrder } from "./TaskOrder";
 import { currentWebApp, TELEGRAM_WEB_APP_SRC } from "./telegram-web-app";
 
 type View =
@@ -12,7 +13,10 @@ type View =
   | { kind: "script_failed" }
   | { kind: "error"; code: MiniAppErrorCode }
   | { kind: "form"; form: OrderFormData; initData: string }
-  | { kind: "done"; number: number | null; total: number };
+  | ({ kind: "done" } & DoneResult);
+
+/** Заказ отправлен. `total: null` — договорная цена (P-62): её назначит менеджер. */
+export type DoneResult = { number: number | null; total: number | null };
 
 const ERROR_TEXT: Record<MiniAppErrorCode, string> = {
   unauthorized: "Не удалось подтвердить вход. Закройте форму и откройте её заново из бота.",
@@ -20,6 +24,11 @@ const ERROR_TEXT: Record<MiniAppErrorCode, string> = {
   client_inactive: "Заказы для вашей компании сейчас недоступны. Свяжитесь с менеджером.",
   option_unavailable: "Эта услуга сейчас недоступна. Нажмите «Новый заказ» в боте заново.",
   server_error: "Не удалось загрузить форму. Попробуйте позже.",
+};
+
+const FORMS: Partial<Record<string, typeof CityDeliveryOrder>> = {
+  city_delivery: CityDeliveryOrder,
+  task: TaskOrder,
 };
 
 // После успеха форма закрывается сама: подтверждение придёт в чат.
@@ -54,7 +63,7 @@ export function OrderApp({ clientOptionId }: { clientOptionId: string }) {
       .catch(() => setView({ kind: "error", code: "server_error" }));
   }
 
-  function finish(result: { number: number | null; total: number }) {
+  function finish(result: DoneResult) {
     setView({ kind: "done", ...result });
     window.scrollTo({ top: 0 });
     setTimeout(() => currentWebApp()?.close(), CLOSE_AFTER_MS);
@@ -80,7 +89,7 @@ function Content({
 }: {
   view: View;
   clientOptionId: string;
-  onDone: (result: { number: number | null; total: number }) => void;
+  onDone: (result: DoneResult) => void;
 }) {
   switch (view.kind) {
     case "loading":
@@ -96,7 +105,9 @@ function Content({
         <div className="py-10 text-center">
           <h1 className="text-xl font-semibold">Заказ{view.number !== null ? ` №${view.number}` : ""} отправлен</h1>
           <p className={`mt-2 ${hint}`}>
-            Цена {view.total} Kč. Заказ ждёт подтверждения — статус придёт в чат с ботом.
+            {view.total === null
+              ? "Менеджер назначит цену и пришлёт её в чат с ботом на подтверждение."
+              : `Цена ${view.total} Kč. Заказ ждёт подтверждения — статус придёт в чат с ботом.`}
           </p>
           <button
             type="button"
@@ -107,21 +118,19 @@ function Content({
           </button>
         </div>
       );
-    case "form":
-      if (view.form.formKind !== "city_delivery") return <p role="alert">{ERROR_TEXT.option_unavailable}</p>;
+    case "form": {
+      // Вид формы — из услуги клиента: «Доставка по городу» или «Задача» (P-62).
+      const Form = FORMS[view.form.formKind];
+      if (!Form) return <p role="alert">{ERROR_TEXT.option_unavailable}</p>;
       return (
         <>
           <header className="mb-4">
             <p className={`text-sm ${hint}`}>{view.form.clientName}</p>
             <h1 className="text-xl font-semibold">{view.form.optionName}</h1>
           </header>
-          <CityDeliveryOrder
-            form={view.form}
-            initData={view.initData}
-            clientOptionId={clientOptionId}
-            onDone={onDone}
-          />
+          <Form form={view.form} initData={view.initData} clientOptionId={clientOptionId} onDone={onDone} />
         </>
       );
+    }
   }
 }

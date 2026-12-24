@@ -1,8 +1,11 @@
+import type { ServiceFormKind } from "@/lib/clients/constants";
 import type { PointRoles } from "@/lib/options/points";
 import { emptyOption, type NewClientState } from "./new-client-state";
 
 /** Форма «➕ Услуга» как введена. Разбирает её сервер (`parseNewService`). */
 export type ServiceState = {
+  /** Вид формы: у «Задачи» (P-62) ни тарифа, ни ролей точек — цену назначает менеджер. */
+  formKind: ServiceFormKind;
   name: string;
   /** Роли точек в этой услуге (P-59): одна точка в разных услугах бывает «Откуда» и «Куда». */
   points: PointRoles;
@@ -12,6 +15,7 @@ export type ServiceState = {
 export type PointRole = keyof PointRoles;
 
 export const initialServiceState = (): ServiceState => ({
+  formKind: "city_delivery",
   name: "",
   points: { pickup: [], delivery: [] },
   option: emptyOption(),

@@ -1,7 +1,7 @@
 "use client";
 
-import { CalendarClock, Zap, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { CalendarClock, Zap } from "lucide-react";
+import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import {
   previewOrderPrice,
   submitOptionOrder,
@@ -13,6 +13,18 @@ import { AddressInput } from "@/components/sections/AddressInput";
 import { PhoneInput } from "@/components/sections/PhoneInput";
 import { PhotoField } from "@/components/sections/PhotoField";
 import { latestRequest } from "./latest-request";
+import {
+  Choice,
+  ErrorText,
+  Field,
+  formatLocal,
+  inputClass,
+  invalidProps,
+  Legend,
+  primaryButton,
+  secondaryButton,
+} from "./order-ui";
+import type { DoneResult } from "./OrderApp";
 import { MESSAGE_MAX, NAME_MAX } from "@/lib/leads/constants";
 import { suggestedPragueLocal } from "@/lib/orders/prague-time";
 import { BUYOUT_ORDER_REF_MAX, CITY_DELIVERY_LABELS as LABEL } from "@/lib/options/forms/constants";
@@ -81,13 +93,6 @@ const FORM_ERROR_TEXT: Record<string, string> = {
   server_error: "Не удалось отправить заказ. Попробуйте ещё раз.",
 };
 
-const inputClass =
-  "block w-full bg-transparent py-1 text-base text-[#1D1425] placeholder:text-[#1D1425]/50 focus:outline-none";
-const primaryButton =
-  "inline-flex w-full items-center justify-center rounded-full bg-[#1D1425] px-6 py-3.5 text-[15px] font-medium text-[#F4EDE1] transition disabled:opacity-40";
-const secondaryButton =
-  "inline-flex w-full items-center justify-center rounded-full border border-[#1D1425]/30 px-6 py-3.5 text-[15px] font-medium transition";
-
 type PriceStatus = { status: "idle" | "checking" } | PricePreviewState;
 
 function errorText(field: string, code: string): string {
@@ -102,12 +107,6 @@ function readAmount(text: string): number | null {
   if (!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(compact)) return null;
   const amount = Number(compact.replace(",", "."));
   return amount > 0 ? amount : null;
-}
-
-/** «2026-11-10T14:30» → «10.11.2026, 14:30». Время уже пражское: в форме его так и вводят. */
-function formatLocal(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
-  return match ? `${match[3]}.${match[2]}.${match[1]}, ${match[4]}:${match[5]}` : value;
 }
 
 type Point = OrderFormData["locations"][number];
@@ -140,7 +139,7 @@ export function CityDeliveryOrder({
   form: OrderFormData;
   initData: string;
   clientOptionId: string;
-  onDone: (result: { number: number | null; total: number }) => void;
+  onDone: (result: DoneResult) => void;
 }) {
   const { locations, defaults } = form;
   const pickups = locations.filter((location) => location.isPickup);
@@ -646,107 +645,6 @@ function PointPicker({
       {errors[name] && <ErrorText id={`${name}-error`}>{errorText(name, errors[name])}</ErrorText>}
       {value === OTHER_ADDRESS && <div className="mt-3">{addressField(addressLabel)}</div>}
     </fieldset>
-  );
-}
-
-function invalidProps(error: string | null | undefined, field: string) {
-  return error ? { "aria-invalid": true, "aria-describedby": `${field}-error` } : {};
-}
-
-function Legend({ required, children }: { required?: boolean; children: ReactNode }) {
-  return (
-    <legend className="mb-2 text-[13px] text-[#1D1425]/70">
-      {children}
-      {required && <RequiredMark />}
-    </legend>
-  );
-}
-
-function RequiredMark() {
-  return (
-    <>
-      <span aria-hidden className="ml-0.5 text-[#925AF4]">*</span>
-      <span className="sr-only"> (обязательно)</span>
-    </>
-  );
-}
-
-function ErrorText({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <p id={id} className="mt-1.5 text-sm text-[#B3261E]">
-      {children}
-    </p>
-  );
-}
-
-function Field({
-  label,
-  htmlFor,
-  required,
-  error,
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  required?: boolean;
-  error?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div>
-      <label htmlFor={htmlFor} className="block text-[13px] text-[#1D1425]/70">
-        {label}
-        {required && <RequiredMark />}
-      </label>
-      <div
-        className={`mt-1 border-b transition ${
-          error ? "border-[#B3261E]" : "border-[#1D1425]/25 focus-within:border-[#925AF4]"
-        }`}
-      >
-        {children}
-      </div>
-      {error && <ErrorText id={`${htmlFor}-error`}>{error}</ErrorText>}
-    </div>
-  );
-}
-
-function Choice({
-  name,
-  value,
-  checked,
-  onChange,
-  title,
-  detail,
-  Icon,
-}: {
-  name: string;
-  value: string;
-  checked: boolean;
-  onChange: () => void;
-  title: string;
-  detail?: string;
-  Icon?: LucideIcon;
-}) {
-  return (
-    <label
-      className={`flex cursor-pointer items-start gap-3 rounded-[4px] border px-3 py-3 transition has-[:focus-visible]:shadow-[0_0_0_2px_#925AF4] ${
-        checked ? "border-[#925AF4] bg-[#E3D8F2]" : "border-[#1D1425]/15"
-      }`}
-    >
-      <input
-        type="radio"
-        name={name}
-        value={value}
-        checked={checked}
-        onChange={onChange}
-        className="mt-1 shrink-0 accent-[#925AF4]"
-      />
-      {Icon && <Icon size={18} aria-hidden className="mt-0.5 shrink-0 text-[#1D1425]/70" />}
-      <span className="min-w-0">
-        <span className="block text-base leading-snug">{title}</span>
-        {detail && <span className="block text-[13px] text-[#1D1425]/70">{detail}</span>}
-      </span>
-    </label>
   );
 }
 

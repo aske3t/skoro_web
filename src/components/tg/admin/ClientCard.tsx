@@ -213,6 +213,7 @@ function OptionItem({ clientId, option }: { clientId: string; option: OptionView
       <Title name={option.name} mark={!row.active && "Отключена"} />
       {tariff.valid ? (
         <>
+          {tariff.negotiated && <p className="mt-1 text-[15px]">💬 Цена договорная: её назначает менеджер к каждому заказу.</p>}
           <Prices lines={tariff.lines} />
           {tariff.byLocation.map(({ location, lines }) => (
             <div key={location} className="mt-3">

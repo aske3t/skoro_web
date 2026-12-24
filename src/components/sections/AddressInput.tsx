@@ -23,12 +23,16 @@ export function AddressInput({
   defaultValue,
   className,
   invalidProps,
+  onValueChange,
 }: {
   id: string;
-  name: string;
+  /** Без имени поле не уходит с формой: значение забирает `onValueChange` (маршрут «Задачи»). */
+  name?: string;
   defaultValue?: string;
   className: string;
   invalidProps: Record<string, unknown>;
+  /** Каждое изменение, и выбор подсказки тоже: его React не видит как ввод. */
+  onValueChange?: (value: string) => void;
 }) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +71,7 @@ export function AddressInput({
 
   function choose(item: PlaceSuggestion) {
     if (inputRef.current) inputRef.current.value = item.text;
+    onValueChange?.(item.text);
     // Выбор завершает сессию автодополнения: следующий ввод — новая сессия.
     tokenRef.current = undefined;
     requestRef.current++;
@@ -115,6 +120,7 @@ export function AddressInput({
         onChange={(e) => {
           setQuery(e.target.value);
           setOpen(true);
+          onValueChange?.(e.target.value);
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}

@@ -13,7 +13,7 @@ import {
 import { SERVICE_NAME_MAX, type ClientFieldErrors } from "@/lib/clients/constants";
 import type { ServiceLocationView, SlotView } from "@/lib/clients/view";
 import { AdminError, useAdminData, useInitData } from "./AdminShell";
-import { CheckGroup, FieldError, TextField } from "./fields";
+import { CheckGroup, FieldError, Segmented, TextField } from "./fields";
 import { initialServiceState, withPointRole, withRoles, type ServiceState } from "./service-state";
 import { TariffFields } from "./TariffFields";
 import { ErrorNote, Hint, primaryButton, Section, StatusMark, textButton } from "./ui";
@@ -29,6 +29,7 @@ function BackLink({ clientId }: { clientId: string }) {
 /**
  * «➕ Услуга» в карточке клиента (ADR-0008 §8): своё название и тариф на форме «Доставка по городу».
  * Роль каждой точки — в этой услуге (P-59): у «Забора» магазин — «Куда». «Выкуп» — комиссия и лимит.
+ * Форма «Задача» (P-62) — только название: цену каждого заказа назначает менеджер.
  */
 export function NewService({ clientId }: { clientId: string }) {
   const state = useAdminData(loadNewServiceForm, clientId);
@@ -48,7 +49,8 @@ export function NewService({ clientId }: { clientId: string }) {
           locations={state.locations}
           initial={initialServiceState()}
           ownRoles
-          nameHint="Так услугу увидят в «Новый заказ», например «Забор». Форма — как у доставки по городу."
+          chooseForm
+          nameHint="Так услугу увидят в «Новый заказ», например «Забор» или «Задача»."
           submitLabel="Добавить услугу"
           save={(initData, form) => addClientService(initData, clientId, { id, ...form })}
         />
@@ -107,6 +109,7 @@ function ServiceForm({
   locations,
   initial,
   ownRoles,
+  chooseForm = false,
   notice,
   nameHint,
   submitLabel,
@@ -121,6 +124,8 @@ function ServiceForm({
   initial: ServiceState;
   /** Свои роли точек в услуге (P-59). Без них «Откуда» и «Куда» — по «Что здесь» у самих точек. */
   ownRoles: boolean;
+  /** Новая услуга: вид формы выбирается один раз, у заведённой он не меняется. */
+  chooseForm?: boolean;
   notice?: ReactNode;
   nameHint: string;
   submitLabel: string;
@@ -153,6 +158,7 @@ function ServiceForm({
   }
 
   const tariffLocations = ownRoles ? withRoles(locations, form.points) : locations;
+  const task = form.formKind === "task";
 
   return (
     <form onSubmit={submit} noValidate>
@@ -164,6 +170,24 @@ function ServiceForm({
       {notice && <div className="mt-3">{notice}</div>}
 
       <Section title="Услуга">
+        {chooseForm && (
+          <div className="mb-4">
+            <Segmented
+              name="formKind"
+              label="Форма заказа"
+              value={form.formKind}
+              options={[
+                { value: "city_delivery", label: "Доставка по городу" },
+                { value: "task", label: "Задача" },
+              ]}
+              onChange={(formKind) => {
+                setForm((prev) => ({ ...prev, formKind }));
+                clear("formKind");
+              }}
+            />
+            {errors.formKind && <FieldError>Выберите форму заказа.</FieldError>}
+          </div>
+        )}
         <TextField
           name="name"
           label="Название для клиента"
@@ -178,59 +202,70 @@ function ServiceForm({
         />
       </Section>
 
-      <Section title="Точки в этой услуге">
-        {!ownRoles ? (
-          <Hint>«Откуда» и «Куда» в этой услуге — по флажкам «Что здесь» у самих точек: «✏️ Изменить» у точки в карточке.</Hint>
-        ) : locations.length === 0 ? (
-          <Hint>Точек нет: адреса «Откуда» и «Куда» клиент вводит в заказе сам.</Hint>
-        ) : (
-          <div className="space-y-4">
-            <Hint>Не отмечена — в заказе этой услуги точки нет, только адрес. Роль действует только здесь.</Hint>
-            {locations.map((location) => (
-              <CheckGroup
-                key={location.id}
-                name={`points.${location.id}`}
-                label={location.name}
-                error={errors.points}
-                errorText="Точка недоступна: обновите страницу."
-                options={[
-                  {
-                    label: "Забираем отсюда — «Откуда»",
-                    checked: form.points.pickup.includes(location.id),
-                    onChange: (on) => {
-                      setForm((prev) => withPointRole(prev, location.id, "pickup", on));
-                      clear("points");
-                    },
-                  },
-                  {
-                    label: "Привозим сюда — «Куда»",
-                    checked: form.points.delivery.includes(location.id),
-                    onChange: (on) => {
-                      setForm((prev) => withPointRole(prev, location.id, "delivery", on));
-                      clear("points");
-                    },
-                  },
-                ]}
-              />
-            ))}
-          </div>
-        )}
-      </Section>
+      {task ? (
+        <Section title="Цена">
+          <Hint>
+            Цену каждого заказа назначает менеджер: клиент описывает задачу, маршрут и машину, менеджер ставит цену, клиент её
+            подтверждает. Точки клиента в маршруте — любые включённые.
+          </Hint>
+        </Section>
+      ) : (
+        <>
+          <Section title="Точки в этой услуге">
+            {!ownRoles ? (
+              <Hint>«Откуда» и «Куда» в этой услуге — по флажкам «Что здесь» у самих точек: «✏️ Изменить» у точки в карточке.</Hint>
+            ) : locations.length === 0 ? (
+              <Hint>Точек нет: адреса «Откуда» и «Куда» клиент вводит в заказе сам.</Hint>
+            ) : (
+              <div className="space-y-4">
+                <Hint>Не отмечена — в заказе этой услуги точки нет, только адрес. Роль действует только здесь.</Hint>
+                {locations.map((location) => (
+                  <CheckGroup
+                    key={location.id}
+                    name={`points.${location.id}`}
+                    label={location.name}
+                    error={errors.points}
+                    errorText="Точка недоступна: обновите страницу."
+                    options={[
+                      {
+                        label: "Забираем отсюда — «Откуда»",
+                        checked: form.points.pickup.includes(location.id),
+                        onChange: (on) => {
+                          setForm((prev) => withPointRole(prev, location.id, "pickup", on));
+                          clear("points");
+                        },
+                      },
+                      {
+                        label: "Привозим сюда — «Куда»",
+                        checked: form.points.delivery.includes(location.id),
+                        onChange: (on) => {
+                          setForm((prev) => withPointRole(prev, location.id, "delivery", on));
+                          clear("points");
+                        },
+                      },
+                    ]}
+                  />
+                ))}
+              </div>
+            )}
+          </Section>
 
-      <Section title="Тариф">
-        <TariffFields
-          option={form.option}
-          slots={slots}
-          locations={tariffLocations}
-          errors={errors}
-          // Без своих ролей подсказка «отметьте выше» не к месту: «Куда» — только если пункты приёма уже есть.
-          deliveryDefault={ownRoles || tariffLocations.some((location) => location.isDropoff)}
-          onChange={(change, touched) => {
-            setForm((prev) => ({ ...prev, option: { ...prev.option, ...change } }));
-            clear(touched);
-          }}
-        />
-      </Section>
+          <Section title="Тариф">
+            <TariffFields
+              option={form.option}
+              slots={slots}
+              locations={tariffLocations}
+              errors={errors}
+              // Без своих ролей подсказка «отметьте выше» не к месту: «Куда» — только если пункты приёма уже есть.
+              deliveryDefault={ownRoles || tariffLocations.some((location) => location.isDropoff)}
+              onChange={(change, touched) => {
+                setForm((prev) => ({ ...prev, option: { ...prev.option, ...change } }));
+                clear(touched);
+              }}
+            />
+          </Section>
+        </>
+      )}
 
       {Object.keys(errors).length > 0 && (
         <div role="alert" className="mt-6">
