@@ -41,6 +41,11 @@ describe("parseLeadStart", () => {
 describe("describeTariff", () => {
   const slots = [{ slug: "day", label: "День", base_price: 150 }];
 
+  it("shows a negotiated price without lines (P-62)", () => {
+    expect(describeTariff("quote", {}, slots, [])).toEqual({ valid: true, negotiated: true, lines: [], byLocation: [], buyout: null });
+    expect(describeTariff("quote", { price: 1 }, slots, [])).toEqual({ valid: false });
+  });
+
   it("shows one line for a flat price", () => {
     expect(describeTariff("flat", { price: 99 }, slots, [])).toEqual({
       valid: true,

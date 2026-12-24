@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { pointRolesOf, pointRolesSchema, type PointRoles } from "../options/points.ts";
-import { isTariffValid } from "../pricing/tariffs/index.ts";
-import { DEFAULT_OPTION_FORM_KIND, SERVICE_NAME_MAX, type ClientAdminErrorCode, type ClientFieldErrors } from "./constants.ts";
+import { isTariffValid, QUOTE_TARIFF_KIND } from "../pricing/tariffs/index.ts";
+import {
+  DEFAULT_OPTION_FORM_KIND,
+  SERVICE_FORM_KINDS,
+  SERVICE_NAME_MAX,
+  type ClientAdminErrorCode,
+  type ClientFieldErrors,
+  type ServiceFormKind,
+} from "./constants.ts";
 import { fieldErrorsOf, prefixErrors } from "./field-errors.ts";
 import { isLoadTime } from "./location.ts";
 import { parseOption, type OptionData } from "./option.ts";
@@ -17,12 +24,20 @@ const serviceSchema = z.object({
   /** Выдаёт форма: по нему функция БД узнаёт повторную отправку. */
   id: z.uuid({ error: "invalid" }),
   name: nameSchema,
+  formKind: z.enum(SERVICE_FORM_KINDS, { error: "invalid" }).default(DEFAULT_OPTION_FORM_KIND),
 });
+
+/** «Задача» (P-62): цену каждого заказа назначает менеджер — ни тарифа, ни ролей точек. */
+const QUOTE_OPTION = { tariffKind: QUOTE_TARIFF_KIND, tariffParams: {}, formDefaults: {} } as const;
+type ServiceOptionData = OptionData | typeof QUOTE_OPTION;
+type ParsedOption = ServiceOption | { ok: true; option: typeof QUOTE_OPTION };
+
+const isTaskForm = (formKind: unknown) => formKind === "task";
 
 /** Роли точек в этой услуге; без них — ни одной точки, только адреса. Отдельно: ошибка в названии их не сбрасывает. */
 const pointsSchema = pointRolesSchema.default({ pickup: [], delivery: [] });
 
-export type NewService = z.output<typeof serviceSchema> & { option: OptionData };
+export type NewService = z.output<typeof serviceSchema> & { formKind: ServiceFormKind; option: ServiceOptionData };
 
 export type ParsedNewService = { ok: true; data: NewService } | { ok: false; fieldErrors: ClientFieldErrors };
 
@@ -77,7 +92,9 @@ export function parseNewService(
   locations: readonly ServiceLocation[],
 ): ParsedNewService {
   const main = serviceSchema.safeParse(raw);
-  const option = parseRolesOption(raw, slotSlugs, locations);
+  const option: ParsedOption = isTaskForm(asRecord(raw).formKind)
+    ? { ok: true, option: QUOTE_OPTION }
+    : parseRolesOption(raw, slotSlugs, locations);
   if (main.success && option.ok) return { ok: true, data: { ...main.data, option: option.option } };
   return {
     ok: false,
@@ -85,7 +102,7 @@ export function parseNewService(
   };
 }
 
-export type EditedService = { name: string; option: OptionData };
+export type EditedService = { name: string; option: ServiceOptionData };
 
 export type ParsedServiceEdit =
   | { ok: true; data: EditedService; updatedAt: string }
@@ -94,19 +111,24 @@ export type ParsedServiceEdit =
 
 /**
  * Правка услуги. `locations` — все точки клиента, отключённые тоже: их роли и цены сохраняются.
- * `hasRoles` — у услуги в базе свои роли точек; иначе роли из формы не читаются. Без времени
- * загрузки строку не сверить с базой — как при чужой правке.
+ * `hasRoles` — у услуги в базе свои роли точек; иначе роли из формы не читаются. У «Задачи»
+ * (`formKind` из базы) — только название. Без времени загрузки строку не сверить с базой — как при чужой правке.
  */
 export function parseServiceEdit(
   raw: unknown,
   slotSlugs: readonly string[],
   locations: readonly (ServiceLocation & { isPickup: boolean; isDropoff: boolean })[],
   hasRoles: boolean,
+  formKind: string = DEFAULT_OPTION_FORM_KIND,
 ): ParsedServiceEdit {
   const input = asRecord(raw);
   if (!isLoadTime(input.updatedAt)) return { ok: false, code: "conflict" };
   const name = nameSchema.safeParse(input.name);
-  const option = hasRoles ? parseRolesOption(raw, slotSlugs, locations) : parseKindsOption(raw, slotSlugs, locations);
+  const option: ParsedOption = isTaskForm(formKind)
+    ? { ok: true, option: QUOTE_OPTION }
+    : hasRoles
+      ? parseRolesOption(raw, slotSlugs, locations)
+      : parseKindsOption(raw, slotSlugs, locations);
   if (name.success && option.ok) return { ok: true, data: { name: name.data, option: option.option }, updatedAt: input.updatedAt };
   return {
     ok: false,
@@ -177,6 +199,8 @@ export type ServiceRow = {
   id: string;
   name: string;
   catalogName: string;
+  /** `service_options.form_kind`: у «Задачи» правится только название. */
+  formKind: string;
   active: boolean;
   updatedAt: string;
   tariffKind: string;
@@ -195,12 +219,14 @@ export function serviceEditView(row: ServiceRow, slots: SlotView[]): ServiceEdit
     service: {
       id: row.id,
       name: row.name,
+      formKind: row.formKind,
       active: row.active,
       updatedAt: row.updatedAt,
       hasRoles: hasOwnRoles(row.formDefaults),
       tariffValid: isTariffValid(row.tariffKind, row.tariffParams, refs),
     },
     form: {
+      formKind: row.formKind === "task" ? "task" : "city_delivery",
       name: row.name,
       points: pointRolesOf(row.formDefaults) ?? { pickup: [], delivery: [] },
       option: optionFormOf(row.tariffKind, row.tariffParams, row.formDefaults),
@@ -211,10 +237,10 @@ export function serviceEditView(row: ServiceRow, slots: SlotView[]): ServiceEdit
 }
 
 /** Аргумент `public.admin_add_client_service` (миграция client_services). */
-export function buildServicePayload(clientId: string, { id, name, option }: NewService, admin: { telegramId: number }) {
+export function buildServicePayload(clientId: string, { id, name, formKind, option }: NewService, admin: { telegramId: number }) {
   return {
     client_id: clientId,
-    service: { id, name, form_kind: DEFAULT_OPTION_FORM_KIND },
+    service: { id, name, form_kind: formKind },
     option: {
       tariff_kind: option.tariffKind,
       tariff_params: option.tariffParams,

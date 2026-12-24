@@ -307,6 +307,12 @@ describe("client and admin messages", () => {
     expect(api.sendMessage).toHaveBeenCalledWith(42, "Заказ №12 получен, ждёт подтверждения");
   });
 
+  it("tells the client that the manager sets the price of a negotiated order (P-62)", async () => {
+    await sendOrderReceived(42, 30, { negotiated: true });
+    expect(botApi).toHaveBeenCalledWith("client");
+    expect(api.sendMessage).toHaveBeenCalledWith(42, "Заказ №30 получен. Менеджер назначит цену и пришлёт её сюда на подтверждение.");
+  });
+
   it.each([
     ["accepted", "Заказ №12 принят в работу."],
     ["delivered", "Заказ №12 доставлен. Спасибо, что выбрали Skoro!"],

@@ -1,4 +1,4 @@
-import { isTariffValid, tariffExtras } from "../pricing/tariffs/index.ts";
+import { isTariffValid, QUOTE_TARIFF_KIND, tariffExtras } from "../pricing/tariffs/index.ts";
 import type { TariffLine, TariffView } from "./view.ts";
 
 type Slot = { slug: string; label: string; base_price: number };
@@ -17,6 +17,7 @@ export function describeTariff(
 ): TariffView {
   const refs = { slotSlugs: slots.map((s) => s.slug), locationIds: locations.map((l) => l.id) };
   if (!isTariffValid(kind, params, refs)) return { valid: false };
+  if (kind === QUOTE_TARIFF_KIND) return { valid: true, negotiated: true, lines: [], byLocation: [], buyout: null };
   const buyout = tariffExtras(kind, params)?.buyout ?? null;
 
   if (kind === "flat") {

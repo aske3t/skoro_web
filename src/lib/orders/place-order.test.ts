@@ -293,6 +293,93 @@ describe("placeOrder", () => {
   });
 });
 
+describe("placeOrder: a task at a negotiated price (P-62)", () => {
+  const taskRow = (tariff_kind = "quote") => ({
+    ...optionRow({}),
+    tariff_kind,
+    service_options: { name: "Задача", form_kind: "task", active: true, display_order: 0 },
+  });
+  const TASK_FORM = {
+    task: "Вывезти мебель",
+    route: JSON.stringify([{ locationId: LOCATION_ID, contact: "Иван" }, { address: "Brno, Veveří 2" }]),
+    vehicles: "truck",
+  };
+
+  it("creates the order without a price, slot or breakdown: the manager sets the price", async () => {
+    const { db, queries } = fakeSupabase([ok(taskRow()), ok(LOCATIONS), ok({ id: ORDER_ID, number: 30 })]);
+    const result = await placeOrder(db, input(TASK_FORM));
+
+    expect(result).toMatchObject({
+      ok: true,
+      order: { id: ORDER_ID, number: 30, total: null, slotLabel: "—", buyoutFee: null, buyout: null, optionName: "Задача" },
+    });
+    const args = rpcArgs(queries);
+    expect(args).toMatchObject({
+      p_price: null,
+      p_price_breakdown: null,
+      p_slot_id: null,
+      p_tariff_kind: "quote",
+      p_from_address: "Brno, Skladová 1",
+      p_to_address: "Brno, Veveří 2",
+      p_comment: "Вывезти мебель",
+      p_scheduled_for: undefined,
+    });
+    expect(args?.p_form_data).toMatchObject({
+      task: "Вывезти мебель",
+      points: [{ locationId: LOCATION_ID, locationName: "Склад", address: "Brno, Skladová 1", contact: "Иван" }, { address: "Brno, Veveří 2" }],
+      vehicles: ["truck"],
+      slot: null,
+      paymentMethod: "invoice",
+    });
+    // Слоты и тариф не нужны: цены нет.
+    expect(queries.some((calls) => calls[0][1] === "delivery_slots")).toBe(false);
+  });
+
+  it("takes any of the client's points: roles are for city delivery", async () => {
+    const { db } = fakeSupabase([ok(taskRow()), ok(LOCATIONS), ok({ id: ORDER_ID, number: 31 })]);
+    const route = JSON.stringify([{ locationId: DEPOT_ID }, { locationId: LOCATION_ID }]);
+    expect(await placeOrder(db, input({ ...TASK_FORM, route }))).toMatchObject({ ok: true });
+  });
+
+  it("refuses a point that is not the client's", async () => {
+    const { db, queries } = fakeSupabase([ok(taskRow()), ok([LOCATIONS[1]])]);
+    expect(await placeOrder(db, input(TASK_FORM))).toEqual({
+      ok: false,
+      code: "validation",
+      fieldErrors: { "route.0.locationId": "invalid" },
+    });
+    expect(rpcArgs(queries)).toBeUndefined();
+  });
+
+  it("refuses a time in the past with the field it is in", async () => {
+    const { db, queries } = fakeSupabase([ok(taskRow()), ok(LOCATIONS)]);
+    // 12:00 по Праге.
+    const result = await placeOrder(db, input({ ...TASK_FORM, timeMode: "by", timeAt: "2026-11-05T11:30" }));
+    expect(result).toEqual({ ok: false, code: "validation", fieldErrors: { timeAt: "past" } });
+    expect(rpcArgs(queries)).toBeUndefined();
+  });
+
+  it("stores the deadline of a timed task", async () => {
+    const { db, queries } = fakeSupabase([ok(taskRow()), ok(LOCATIONS), ok({ id: ORDER_ID, number: 32 })]);
+    await placeOrder(db, input({ ...TASK_FORM, timeMode: "at", timeAt: "2026-11-06T09:00" }));
+    expect(rpcArgs(queries)).toMatchObject({ p_scheduled_for: "2026-11-06T08:00:00.000Z" });
+  });
+
+  it("prices a task by its tariff when the tariff is not negotiated", async () => {
+    const flat = { ...taskRow("flat"), tariff_params: { price: 900 } };
+    const { db, queries } = fakeSupabase([ok(flat), ok(LOCATIONS), ...slotData(), ok({ id: ORDER_ID, number: 33 })]);
+    expect(await placeOrder(db, input(TASK_FORM))).toMatchObject({ ok: true, order: { total: 900 } });
+    expect(rpcArgs(queries)).toMatchObject({ p_price: 900, p_slot_id: "slot-express" });
+  });
+
+  it("creates a city delivery at a negotiated price as well", async () => {
+    const quoted = { ...optionRow({}), tariff_kind: "quote" };
+    const { db, queries } = fakeSupabase([ok(quoted), ok({ id: ORDER_ID, number: 34 })]);
+    expect(await placeOrder(db, input())).toMatchObject({ ok: true, order: { total: null } });
+    expect(rpcArgs(queries)).toMatchObject({ p_price: null, p_slot_id: null, p_from_address: "Brno, Česká 1" });
+  });
+});
+
 describe("previewPrice", () => {
   const preview = (overrides: Partial<Parameters<typeof previewPrice>[1]> = {}) => ({
     contact: CONTACT,

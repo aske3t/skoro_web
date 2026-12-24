@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { argsOf, fail, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
-import { cutoff, findDeclinesWithoutReason, findEscalationsToReport, findOrdersToEscalate, findOrdersWithoutCard, markEscalated, SWEEP_LIMIT } from "./sweep";
+import {
+  cutoff,
+  findDeclinesWithoutReason,
+  findEscalationsToReport,
+  findOrdersToEscalate,
+  findOrdersWithoutCard,
+  findPriceRequestsToSend,
+  markEscalated,
+  SWEEP_LIMIT,
+} from "./sweep";
 
 const NOW = new Date("2026-12-15T12:00:00Z");
 
@@ -114,5 +123,30 @@ describe("escalation rules", () => {
     await expect(findOrdersToEscalate(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
     await expect(markEscalated(fakeSupabase([fail()]).db, "o1", NOW)).rejects.toBeTruthy();
     await expect(findEscalationsToReport(fakeSupabase([ok([{ id: "o1" }]), fail()]).db, NOW)).rejects.toBeTruthy();
+  });
+});
+
+describe("price requests (rule 4, P-62)", () => {
+  it("find orders waiting for a price that the admins have not heard about", async () => {
+    const { db, queries } = fakeSupabase([ok([{ id: "o1" }, { id: "o2" }]), ok([{ entity_id: "o1" }])]);
+    expect(await findPriceRequestsToSend(db, NOW)).toEqual(["o2"]);
+    expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
+    expect(hasCall(queries[0], "eq", "price_state", "awaiting_price")).toBe(true);
+    // Минута на `after()` после заказа, окно — сутки, как у карточек.
+    expect(hasCall(queries[0], "lt", "created_at", "2026-12-15T11:59:00.000Z")).toBe(true);
+    expect(hasCall(queries[0], "gt", "created_at", "2026-12-14T12:00:00.000Z")).toBe(true);
+    expect(hasCall(queries[1], "eq", "event", "price_request")).toBe(true);
+    expect(hasCall(queries[1], "not", "sent_at", "is", null)).toBe(true);
+  });
+
+  it("skip the notification lookup when no order waits", async () => {
+    const { db, queries } = fakeSupabase([ok([])]);
+    expect(await findPriceRequestsToSend(db, NOW)).toEqual([]);
+    expect(queries).toHaveLength(1);
+  });
+
+  it("throw on database errors", async () => {
+    await expect(findPriceRequestsToSend(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
+    await expect(findPriceRequestsToSend(fakeSupabase([ok([{ id: "o1" }]), fail()]).db, NOW)).rejects.toBeTruthy();
   });
 });

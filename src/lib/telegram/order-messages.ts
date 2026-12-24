@@ -18,6 +18,8 @@ const PAYMENT_LABEL: Record<string, string> = {
   cash: "наличными",
 };
 
+export const paymentLabel = (method: string) => PAYMENT_LABEL[method] ?? method;
+
 const PHOTO_EXTENSION: Record<PhotoUpload["type"], string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -44,7 +46,7 @@ const STATUS_ROWS: Record<OrderStatus, { action: OrderCallbackAction; text?: str
   cancelled: [],
 };
 
-function clip(value: string): string {
+export function clip(value: string): string {
   const chars = Array.from(value);
   return chars.length > VALUE_MAX ? `${chars.slice(0, VALUE_MAX).join("")}…` : value;
 }
@@ -52,8 +54,12 @@ function clip(value: string): string {
 /** Разделитель блоков карточки: шапка, что везём, выкуп, цена. */
 export const CARD_SEPARATOR = "──────────";
 
-/** Цена с комиссией за выкуп раскладывается: курьеру и админу видно, за что сумма (ADR-0008 §4). */
-function priceText({ total, buyoutFee }: Pick<PlacedOrder, "total" | "buyoutFee">): string {
+/**
+ * Цена с комиссией за выкуп раскладывается: курьеру и админу видно, за что сумма (ADR-0008 §4).
+ * Договорная до согласования (P-62) — без суммы.
+ */
+export function priceText({ total, buyoutFee }: Pick<PlacedOrder, "total" | "buyoutFee">): string {
+  if (total === null) return "договорная, не согласована";
   return buyoutFee === null ? `${total} Kč` : `${total} Kč (доставка ${total - buyoutFee} + комиссия за выкуп ${buyoutFee})`;
 }
 
@@ -217,9 +223,17 @@ export async function sendOrderCard(
   return { chatId: message.chat.id, messageId: message.message_id };
 }
 
-/** Клиенту в чат клиентского бота: личный чат с пользователем — это его Telegram id. */
-export async function sendOrderReceived(telegramUserId: number, number: number | null): Promise<void> {
-  await botApi("client").sendMessage(telegramUserId, CLIENT_TEXT.orderReceived(number));
+/**
+ * Клиенту в чат клиентского бота: личный чат с пользователем — это его Telegram id.
+ * У договорного заказа (P-62) цены ещё нет — клиент ждёт её от менеджера.
+ */
+export async function sendOrderReceived(
+  telegramUserId: number,
+  number: number | null,
+  { negotiated = false }: { negotiated?: boolean } = {},
+): Promise<void> {
+  const text = negotiated ? CLIENT_TEXT.orderAwaitingPrice(number) : CLIENT_TEXT.orderReceived(number);
+  await botApi("client").sendMessage(telegramUserId, text);
 }
 
 /** Статус заказа клиенту от клиентского бота. Ошибку (например, бот заблокирован) пробрасывает. */

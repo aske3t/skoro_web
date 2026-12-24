@@ -373,7 +373,13 @@ export async function updateClientService(
       const [row, slots] = await Promise.all([loadServiceRow(db, clientId, optionId), loadSlots(db)]);
       if (!row) return { status: "error", code: "not_found" };
 
-      const parsed = parseServiceEdit(raw, slots.map((slot) => slot.slug), row.locations, hasOwnRoles(row.formDefaults));
+      const parsed = parseServiceEdit(
+        raw,
+        slots.map((slot) => slot.slug),
+        row.locations,
+        hasOwnRoles(row.formDefaults),
+        row.formKind,
+      );
       if (!parsed.ok) {
         return parsed.code === "validation"
           ? { status: "error", code: "validation", fieldErrors: parsed.fieldErrors }

@@ -1,8 +1,8 @@
-import type { Json } from "@/types/database";
+import type { Database, Json } from "@/types/database";
 import type { FieldErrorCode } from "../leads/schema.ts";
 import { getFormFieldErrors, getFormKind, type BuyoutValue, type FormSummaryLine } from "../options/forms/index.ts";
 import { applyPointRoles } from "../options/points.ts";
-import { quoteTariff, tariffExtras, type TariffRequest } from "../pricing/tariffs/index.ts";
+import { QUOTE_TARIFF_KIND, quoteTariff, tariffExtras, type TariffRequest } from "../pricing/tariffs/index.ts";
 import type { Quote } from "../pricing/types.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { loadClientOption, type ClientOption } from "./options.ts";
@@ -35,9 +35,8 @@ export type OrderErrorCode =
   | "not_linked"
   | "client_inactive";
 
-type Priced =
-  | { ok: true; quote: Quote; slot: { id: string; slug: string; label: string } }
-  | { ok: false; code: PriceCode };
+type PricedOk = { ok: true; quote: Quote; slot: { id: string; slug: string; label: string } };
+type Priced = PricedOk | { ok: false; code: PriceCode };
 
 /** Слот по времени (Europe/Prague) и цена по тарифу опции — одна функция для превью и заказа. */
 async function priceOption(
@@ -128,9 +127,13 @@ export type PlacedOrder = {
   contactName: string;
   contactPhone: string | null;
   summary: FormSummaryLine[];
+  /** «—» у заказа без слота (договорная цена). */
   slotLabel: string;
-  /** Цена услуги, комиссия за выкуп включена. Сумма выкупа в неё не входит. */
-  total: number;
+  /**
+   * Цена услуги, комиссия за выкуп включена. Сумма выкупа в неё не входит.
+   * `null` — договорная цена (P-62): заказ ждёт цену от менеджера.
+   */
+  total: number | null;
   buyoutFee: number | null;
   buyout: BuyoutValue | null;
   paymentMethod: string;
@@ -140,9 +143,19 @@ export type PlaceOrderResult =
   | { ok: true; order: PlacedOrder }
   | { ok: false; code: OrderErrorCode; fieldErrors?: Record<string, FieldErrorCode>; optionName?: string };
 
+// Сгенерированные типы не знают, что параметры функции принимают null: у договорной цены (P-62)
+// нет ни цены, ни разбивки, ни слота.
+type OrderArgs = Database["public"]["Functions"]["create_option_order"]["Args"];
+type NegotiableOrderArgs = Omit<OrderArgs, "p_price" | "p_price_breakdown" | "p_slot_id"> & {
+  p_price: number | null;
+  p_price_breakdown: Json | null;
+  p_slot_id: string | null;
+};
+
 /**
  * Заказ: опция клиента → форма → точки клиента → слот → тариф → `create_option_order`.
- * Сумма из браузера не принимается: цену считает сервер (ADR-0004).
+ * Сумма из браузера не принимается: цену считает сервер (ADR-0004). У тарифа `quote` цены нет вовсе:
+ * её назначит менеджер (P-62), слот не выбирается.
  */
 export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promise<PlaceOrderResult> {
   const { contact } = input;
@@ -153,7 +166,7 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
 
   const parsed = form.schema.safeParse(input.rawForm);
   if (!parsed.success) return { ok: false, code: "validation", fieldErrors: getFormFieldErrors(parsed.error) };
-  const values = parsed.data;
+  let values = parsed.data;
 
   // Выкуп — только если тариф клиента его предусматривает, и не больше лимита (ADR-0008 §4).
   const buyout = form.buyout(values);
@@ -179,11 +192,24 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
   if (deliveryId && !dropoff) pointErrors.deliveryLocationId = "invalid";
   if (Object.keys(pointErrors).length > 0) return { ok: false, code: "validation", fieldErrors: pointErrors };
 
+  // Маршрут «Задачи» (P-62): любая включённая точка клиента, роли точек здесь не действуют.
+  if (form.attachLocations) {
+    const attached = form.attachLocations(values, await loadClientLocations(db, contact.clientId));
+    if (!attached.ok) return { ok: false, code: "validation", fieldErrors: attached.fieldErrors };
+    values = attached.values;
+  }
+  const timeErrors = form.checkTimes?.(values, input.now) ?? {};
+  if (Object.keys(timeErrors).length > 0) return { ok: false, code: "validation", fieldErrors: timeErrors };
+
   const deliveryAt = form.deliveryAt(values);
-  const priced = await priceOption(db, option, deliveryAt, input.now, (slotSlug) =>
-    form.toTariffRequest(values, slotSlug),
-  );
-  if (!priced.ok) return { ok: false, code: priced.code, optionName: option.name };
+  let priced: PricedOk | null = null;
+  if (option.tariffKind !== QUOTE_TARIFF_KIND) {
+    const result = await priceOption(db, option, deliveryAt, input.now, (slotSlug) =>
+      form.toTariffRequest(values, slotSlug),
+    );
+    if (!result.ok) return { ok: false, code: result.code, optionName: option.name };
+    priced = result;
+  }
 
   const columns = form.orderColumns(values, {
     pickupAddress: location?.address ?? null,
@@ -195,25 +221,26 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
     ...(form.snapshot(values) as Record<string, Json | undefined>),
     pickupLocation: pointOf(location),
     deliveryLocation: pointOf(dropoff),
-    slot: { slug: priced.slot.slug, label: priced.slot.label },
+    slot: priced && { slug: priced.slot.slug, label: priced.slot.label },
     paymentMethod: contact.paymentMethod,
   };
 
-  const { data, error } = await db.rpc("create_option_order", {
-      p_contact_id: contact.id,
-      p_client_option_id: option.id,
-      p_created_via: input.createdVia,
-      p_form_data: formData,
-      p_price: priced.quote.total,
-      p_price_breakdown: priced.quote as unknown as Json,
-      p_tariff_kind: option.tariffKind,
-      p_slot_id: priced.slot.id,
-      p_from_address: columns.fromAddress,
-      p_to_address: columns.toAddress,
-      p_scheduled_for: deliveryAt?.toISOString(),
-      p_recipient_contact: columns.recipientContact ?? undefined,
-      p_comment: columns.comment ?? undefined,
-    });
+  const args: NegotiableOrderArgs = {
+    p_contact_id: contact.id,
+    p_client_option_id: option.id,
+    p_created_via: input.createdVia,
+    p_form_data: formData,
+    p_price: priced?.quote.total ?? null,
+    p_price_breakdown: priced ? (priced.quote as unknown as Json) : null,
+    p_tariff_kind: option.tariffKind,
+    p_slot_id: priced?.slot.id ?? null,
+    p_from_address: columns.fromAddress,
+    p_to_address: columns.toAddress,
+    p_scheduled_for: deliveryAt?.toISOString(),
+    p_recipient_contact: columns.recipientContact ?? undefined,
+    p_comment: columns.comment ?? undefined,
+  };
+  const { data, error } = await db.rpc("create_option_order", args as OrderArgs);
 
   if (error) {
     const code = SQL_CODES.find((c) => c === error.message);
@@ -235,9 +262,9 @@ export async function placeOrder(db: AdminClient, input: PlaceOrderInput): Promi
         pickupLocationName: location ? `${location.name}, ${location.address}` : null,
         deliveryLocationName: dropoff ? `${dropoff.name}, ${dropoff.address}` : null,
       }),
-      slotLabel: priced.slot.label,
-      total: priced.quote.total,
-      buyoutFee: buyoutFeeOf(priced.quote),
+      slotLabel: priced?.slot.label ?? "—",
+      total: priced?.quote.total ?? null,
+      buyoutFee: priced ? buyoutFeeOf(priced.quote) : null,
       buyout,
       paymentMethod: contact.paymentMethod,
     },

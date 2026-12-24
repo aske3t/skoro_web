@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { Json } from "@/types/database";
+import type { FieldErrorCode } from "../../leads/schema.ts";
 import type { TariffRequest } from "../../pricing/tariffs/types.ts";
 import type { FormField } from "./constants.ts";
 
@@ -44,4 +45,16 @@ export type FormKind<V> = {
   snapshot(values: V): Json;
   /** Значения из снимка — чтобы пересобрать карточку заказа; `null`, если снимок не читается. */
   fromSnapshot(snapshot: Json | null): V | null;
+  /**
+   * Точки клиента в маршруте без ролей («Задача», P-62): любая включённая точка клиента. Дописывает
+   * в значения её название и адрес; чужая или отключённая — ошибка поля. Без метода точки — по ролям.
+   */
+  attachLocations?(values: V, locations: readonly NamedLocation[]): AttachedLocations<V>;
+  /** Время в прошлом — ошибки полей; пусто — время годится. Без метода время проверяет слот тарифа. */
+  checkTimes?(values: V, now: Date): Record<string, FieldErrorCode>;
 };
+
+/** Точка клиента: что нужно форме, чтобы показать её в заказе. */
+export type NamedLocation = { id: string; name: string; address: string };
+
+export type AttachedLocations<V> = { ok: true; values: V } | { ok: false; fieldErrors: Record<string, FieldErrorCode> };

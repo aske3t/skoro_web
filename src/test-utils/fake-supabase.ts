@@ -3,7 +3,9 @@ import type { AdminClient } from "@/lib/supabase/admin";
 export type QueryResult = { data: unknown; error: { code?: string; message: string } | null };
 export type Call = [method: string, ...args: unknown[]];
 
-const CHAIN_METHODS = ["select", "update", "insert", "upsert", "eq", "is", "not", "in", "lt", "lte", "gt", "gte", "like", "order", "limit", "returns"];
+const CHAIN_METHODS = [
+  "select", "update", "insert", "upsert", "delete", "eq", "is", "not", "in", "lt", "lte", "gt", "gte", "like", "order", "limit", "returns",
+];
 
 /**
  * Подмена клиента Supabase для тестов: каждый запрос (`from`) получает следующий заготовленный
@@ -30,7 +32,12 @@ export function fakeSupabase(results: QueryResult[]) {
   };
   const from = (table: string) => start(["from", table]);
   const rpc = (fn: string, args: unknown) => start(["rpc", fn, args]);
-  return { db: { from, rpc } as unknown as AdminClient, queries };
+  // Storage: каждый вызов метода бакета — тоже запрос, `["storage.<метод>", бакет, ...аргументы]`.
+  const storage = {
+    from: (bucket: string) =>
+      new Proxy({}, { get: (_, method) => (...args: unknown[]) => start([`storage.${String(method)}`, bucket, ...args]) }),
+  };
+  return { db: { from, rpc, storage } as unknown as AdminClient, queries };
 }
 
 export const ok = (data: unknown): QueryResult => ({ data, error: null });

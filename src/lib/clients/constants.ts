@@ -17,6 +17,10 @@ export type TariffKindName = (typeof TARIFF_KINDS)[number];
 export const DEFAULT_OPTION_SLUG = "city_delivery";
 export const DEFAULT_OPTION_FORM_KIND = "city_delivery";
 
+/** Вид формы в «➕ Услуга»: доставка по городу или «Задача» с договорной ценой (P-62). */
+export const SERVICE_FORM_KINDS = ["city_delivery", "task"] as const;
+export type ServiceFormKind = (typeof SERVICE_FORM_KINDS)[number];
+
 /** Ответы Server Actions админки. Тексты живут в компонентах. */
 export type ClientAdminErrorCode =
   | "unauthorized" // `initData` не прошёл проверку

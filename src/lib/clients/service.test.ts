@@ -35,6 +35,7 @@ describe("parseNewService", () => {
       data: {
         id: SERVICE,
         name: "Забор",
+        formKind: "city_delivery",
         option: {
           tariffKind: "flat",
           tariffParams: { price: 150, extras: { buyoutFee: 50, buyoutLimit: 3000 } },
@@ -220,6 +221,7 @@ describe("serviceEditView", () => {
     catalogName: "Забор",
     active: true,
     updatedAt: UPDATED_AT,
+    formKind: "city_delivery",
     tariffKind: "flat",
     tariffParams: { price: 150 },
     formDefaults: { points: { pickup: [], delivery: [SHOP] } },
@@ -231,8 +233,21 @@ describe("serviceEditView", () => {
   it("gives the form the service as it is, with its roles", () => {
     expect(serviceEditView(row, slots)).toEqual({
       clientName: "Клиент А",
-      service: { id: SERVICE, name: "Забор", active: true, updatedAt: UPDATED_AT, hasRoles: true, tariffValid: true },
-      form: { name: "Забор", points: { pickup: [], delivery: [SHOP] }, option: optionFormOf("flat", { price: 150 }, row.formDefaults) },
+      service: {
+        id: SERVICE,
+        name: "Забор",
+        formKind: "city_delivery",
+        active: true,
+        updatedAt: UPDATED_AT,
+        hasRoles: true,
+        tariffValid: true,
+      },
+      form: {
+        formKind: "city_delivery",
+        name: "Забор",
+        points: { pickup: [], delivery: [SHOP] },
+        option: optionFormOf("flat", { price: 150 }, row.formDefaults),
+      },
       locations: row.locations,
       slots,
     });
@@ -242,5 +257,84 @@ describe("serviceEditView", () => {
     const view = serviceEditView({ ...row, formDefaults: {}, tariffKind: "slot_table", tariffParams: { default: { night: 1 } } }, slots);
     expect(view.service).toMatchObject({ hasRoles: false, tariffValid: false });
     expect(view.form.points).toEqual({ pickup: [], delivery: [] });
+  });
+});
+
+describe("a task service: the manager sets the price (P-62)", () => {
+  const QUOTE = { tariffKind: "quote", tariffParams: {}, formDefaults: {} };
+  // Поля тарифа и роли у «Задачи» не читаются: форма их не показывает, а битые значения не мешают.
+  const task = (over: Record<string, unknown> = {}) => ({
+    id: SERVICE,
+    name: " Задача ",
+    formKind: "task",
+    points: "broken",
+    option: { tariffKind: "slot_table", prices: { night: "x" } },
+    ...over,
+  });
+
+  it("takes the name only and a negotiated tariff", () => {
+    expect(parseNewService(task(), SLOTS, LOCATIONS)).toEqual({
+      ok: true,
+      data: { id: SERVICE, name: "Задача", formKind: "task", option: QUOTE },
+    });
+  });
+
+  it("keeps the city delivery form by default and refuses an unknown form", () => {
+    const parsed = parseNewService(form(), SLOTS, LOCATIONS);
+    expect(parsed.ok && parsed.data.formKind).toBe("city_delivery");
+    expect(parseNewService(form({ formKind: "lead" }), SLOTS, LOCATIONS)).toEqual({
+      ok: false,
+      fieldErrors: { formKind: "invalid" },
+    });
+  });
+
+  it("still needs a name", () => {
+    expect(parseNewService(task({ name: " " }), SLOTS, LOCATIONS)).toEqual({ ok: false, fieldErrors: { name: "required" } });
+  });
+
+  it("is created on the task form with the negotiated tariff", () => {
+    const parsed = parseNewService(task(), SLOTS, LOCATIONS);
+    if (!parsed.ok) throw new Error("expected a valid form");
+    expect(buildServicePayload(CLIENT, parsed.data, { telegramId: 42 })).toEqual({
+      client_id: CLIENT,
+      service: { id: SERVICE, name: "Задача", form_kind: "task" },
+      option: { tariff_kind: "quote", tariff_params: {}, form_defaults: {} },
+      created_by_tg_id: 42,
+    });
+  });
+
+  it("edits only the name of a task service", () => {
+    const raw = { name: "Мелкие задачи", updatedAt: UPDATED_AT, points: "broken", option: { tariffKind: "x" } };
+    expect(parseServiceEdit(raw, SLOTS, LOCATIONS, false, "task")).toEqual({
+      ok: true,
+      updatedAt: UPDATED_AT,
+      data: { name: "Мелкие задачи", option: QUOTE },
+    });
+    expect(parseServiceEdit({ ...raw, name: "" }, SLOTS, LOCATIONS, false, "task")).toEqual({
+      ok: false,
+      code: "validation",
+      fieldErrors: { name: "required" },
+    });
+  });
+
+  it("tells the edit form the kind of the form", () => {
+    const view = serviceEditView(
+      {
+        id: SERVICE,
+        name: "Задача",
+        catalogName: "Задача",
+        formKind: "task",
+        active: true,
+        updatedAt: UPDATED_AT,
+        tariffKind: "quote",
+        tariffParams: {},
+        formDefaults: {},
+        clientName: "Клиент А",
+        locations: [],
+      },
+      [],
+    );
+    expect(view.service).toMatchObject({ formKind: "task", tariffValid: true });
+    expect(view.form.formKind).toBe("task");
   });
 });

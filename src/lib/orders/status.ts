@@ -235,7 +235,7 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     contactPhone: data.client_contacts?.phone ?? null,
     summary,
     slotLabel: slot?.label ?? "—",
-    total: data.price ?? 0,
+    total: data.price,
     buyoutFee: buyoutFeeOfRow(data),
     buyout,
     paymentMethod: paymentMethod ?? "—",

@@ -6,6 +6,7 @@ import { checkPhoto, type PhotoUpload } from "@/lib/leads/photo";
 import type { FieldErrorCode } from "@/lib/leads/schema";
 import { getFormKind } from "@/lib/options/forms";
 import { applyPointRoles } from "@/lib/options/points";
+import { claimVideo, linkMedia, startVideoUpload, storePhoto } from "@/lib/orders/media";
 import { loadClientOption } from "@/lib/orders/options";
 import { placeOrder, previewPrice, type OrderErrorCode, type OrderingContact } from "@/lib/orders/place-order";
 import { tariffExtras } from "@/lib/pricing/tariffs";
@@ -14,6 +15,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveClientContact } from "@/lib/telegram/contacts";
 import { verifyInitData } from "@/lib/telegram/init-data";
 import { sendOrderCard, sendOrderReceived, sendTariffAlert } from "@/lib/telegram/order-messages";
+import { reportPriceRequest } from "@/lib/telegram/order-price";
 import { telegramErrorText } from "@/lib/telegram/telegram-errors";
 
 export type MiniAppErrorCode =
@@ -41,7 +43,7 @@ export type PricePreviewState =
   | { status: "error"; code: MiniAppErrorCode | "invalid_time" | "slot_past" | "slot_outside_hours" | "tariff_invalid" };
 
 export type SubmitOrderState =
-  | { status: "ok"; number: number | null; total: number }
+  | { status: "ok"; number: number | null; total: number | null }
   | { status: "error"; code: MiniAppErrorCode | OrderErrorCode; fieldErrors?: Record<string, FieldErrorCode> };
 
 type Authorized =
@@ -171,7 +173,7 @@ async function readPhoto(formData: FormData): Promise<{ photo?: PhotoUpload; err
   return check.ok ? { photo: { bytes, type: check.type } } : { error: check.code };
 }
 
-const SERVICE_FIELDS = new Set(["initData", "clientOptionId"]);
+const SERVICE_FIELDS = new Set(["initData", "clientOptionId", "videoId"]);
 
 /**
  * Заказ из Mini App (ADR-0006 §6). После записи — карточка в группу от служебного бота
@@ -191,6 +193,12 @@ export async function submitOptionOrder(formData: FormData): Promise<SubmitOrder
     }
 
     const db = createAdminClient();
+    // Видео браузер загрузил сам (startOrderVideoUpload): оно должно быть этого контакта и в Storage.
+    const videoId = asString(formData.get("videoId")).trim();
+    if (videoId && !(await claimVideo(db, auth.contact.id, videoId, new Date()))) {
+      return { status: "error", code: "validation", fieldErrors: { video: "not_found" } };
+    }
+
     const result = await placeOrder(db, {
       contact: auth.contact,
       clientOptionId: asString(formData.get("clientOptionId")),
@@ -208,6 +216,21 @@ export async function submitOptionOrder(formData: FormData): Promise<SubmitOrder
     }
 
     const { order } = result;
+    if (videoId) await linkMedia(db, videoId, order.id).catch(log(`video link failed, order ${order.id}`));
+
+    // Договорная цена (P-62): карточки в группе нет, пока цену не согласуют. Админам — «Нужна цена»,
+    // клиенту — что цену назначит менеджер. Фото — в Storage: карточка с ним уйдёт позже.
+    if (order.total === null) {
+      after(async () => {
+        if (photo) await storePhoto(db, auth.contact.id, order.id, photo).catch(log(`photo store failed, order ${order.id}`));
+        await reportPriceRequest(db, order.id).catch(log(`price request failed, order ${order.id}`));
+        await sendOrderReceived(auth.telegramUserId, order.number, { negotiated: true }).catch(
+          log("order received message failed"),
+        );
+      });
+      return { status: "ok", number: order.number, total: null };
+    }
+
     after(async () => {
       try {
         const card = await sendOrderCard(order, photo);
@@ -222,6 +245,42 @@ export async function submitOptionOrder(formData: FormData): Promise<SubmitOrder
     return { status: "ok", number: order.number, total: order.total };
   } catch (error) {
     log("submit order failed")(error);
+    return { status: "error", code: "server_error" };
+  }
+}
+
+export type VideoUploadState =
+  | { status: "ok"; mediaId: string; uploadUrl: string }
+  | { status: "error"; code: MiniAppErrorCode | "invalid" | "too_large" | "too_many" };
+
+/**
+ * Ссылка на загрузку видео к заказу (P-62): файл до 50 МБ браузер шлёт прямо в Storage, мимо
+ * Server Action. Только для формы с полем видео; заявленные тип и размер проверяет и бакет.
+ */
+export async function startOrderVideoUpload(
+  initData: string,
+  clientOptionId: string,
+  file: { type: string; size: number },
+): Promise<VideoUploadState> {
+  try {
+    const auth = await authorize(initData);
+    if (!auth.ok) return { status: "error", code: auth.code };
+
+    const db = createAdminClient();
+    const option = await loadClientOption(db, auth.contact.clientId, asString(clientOptionId));
+    const form = option && getFormKind(option.formKind);
+    if (!form?.fields.some((field) => field.type === "video")) return { status: "error", code: "option_unavailable" };
+
+    const upload = {
+      type: asString(file?.type),
+      size: typeof file?.size === "number" ? file.size : 0,
+    };
+    const result = await startVideoUpload(db, auth.contact.id, upload, new Date());
+    return result.ok
+      ? { status: "ok", mediaId: result.mediaId, uploadUrl: result.uploadUrl }
+      : { status: "error", code: result.code };
+  } catch (error) {
+    log("video upload link failed")(error);
     return { status: "error", code: "server_error" };
   }
 }

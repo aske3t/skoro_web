@@ -1,9 +1,11 @@
 import { splitExtras, type TariffExtras } from "./extras.ts";
 import { flat } from "./flat.ts";
+import { quote } from "./quote.ts";
 import { slotTable } from "./slot-table.ts";
 import type { TariffContext, TariffKind, TariffRefs, TariffRequest, TariffResult } from "./types.ts";
 
 export type { TariffExtras } from "./extras.ts";
+export { QUOTE_TARIFF_KIND } from "./quote.ts";
 export type { TariffContext, TariffRefs, TariffRequest, TariffResult, TariffSlot } from "./types.ts";
 
 type Runner = {
@@ -56,6 +58,7 @@ function runner<P>(tariff: TariffKind<P>): Runner {
 const TARIFFS = new Map<string, Runner>([
   ["slot_table", runner(slotTable)],
   ["flat", runner(flat)],
+  ["quote", runner(quote)],
 ]);
 
 /**

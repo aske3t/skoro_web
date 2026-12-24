@@ -155,3 +155,36 @@ export async function findEscalationsToReport(db: AdminClient, now: Date, limit 
   const reported = new Set(sent.data.map((n) => n.entity_id));
   return ids.filter((id) => !reported.has(id)).slice(0, limit);
 }
+
+/** Сколько раз обход пробует сообщить админам, что заказ ждёт цену. */
+export const PRICE_REQUEST_MAX_ATTEMPTS = 5;
+
+/**
+ * Правило 4 (P-62) — договорные заказы, которые ждут цену, а сообщения «Нужна цена» в чате админов нет:
+ * `after()` не успел или Telegram не принял. Без него заказ так и ждал бы, никому не видный.
+ */
+export async function findPriceRequestsToSend(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
+  const candidates = await db
+    .from("orders")
+    .select("id")
+    .eq("status", "new")
+    .eq("price_state", "awaiting_price")
+    .lt("created_at", cutoff(now, CARD_RESEND_AFTER_MS))
+    .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
+    .order("created_at")
+    .limit(DECLINE_CANDIDATES_LIMIT);
+  if (candidates.error) throw candidates.error;
+  if (candidates.data.length === 0) return [];
+
+  const ids = candidates.data.map((row) => row.id);
+  const sent = await db
+    .from("notifications")
+    .select("entity_id")
+    .eq("entity", "order")
+    .eq("event", "price_request")
+    .in("entity_id", ids)
+    .not("sent_at", "is", null);
+  if (sent.error) throw sent.error;
+  const reported = new Set(sent.data.map((n) => n.entity_id));
+  return ids.filter((id) => !reported.has(id)).slice(0, limit);
+}

@@ -1,3 +1,4 @@
+import type { InlineKeyboardMarkup } from "grammy/types";
 import { escapeHtml } from "../html.ts";
 import { deliverOnce, type DeliveryResult } from "../notifications/deliver.ts";
 import { formatPragueDateTime } from "../orders/prague-time.ts";
@@ -14,10 +15,11 @@ export function adminChatId(): string {
   return chatId;
 }
 
-export async function sendToAdmins(text: string): Promise<void> {
+export async function sendToAdmins(text: string, replyMarkup?: InlineKeyboardMarkup): Promise<void> {
   await botApi("service").sendMessage(adminChatId(), text, {
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   });
 }
 
@@ -80,7 +82,7 @@ export function formatEscalation(order: OrderView): string {
   const created = order.escalatedAt ? ` · передан ${formatPragueDateTime(new Date(order.escalatedAt))}` : "";
   const lines = [
     `⏰ <b>Заказ №${order.number ?? "—"} не принят за 10 минут</b>${created}`,
-    `${escapeHtml(order.optionName)} · ${escapeHtml(order.slotLabel)} · ${order.total} Kč`,
+    `${escapeHtml(order.optionName)} · ${escapeHtml(order.slotLabel)} · ${order.total === null ? "цена не согласована" : `${order.total} Kč`}`,
     `Клиент: ${escapeHtml(order.clientName)}`,
     `Контакт: ${escapeHtml(order.contactName)}, ${phone}${email}`,
     ...order.summary.map((line) => `${escapeHtml(line.label)}: ${escapeHtml(line.value)}`),

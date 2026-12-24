@@ -206,7 +206,7 @@ type ServiceOptionRow = {
   tariff_kind: string;
   tariff_params: unknown;
   form_defaults: unknown;
-  service_options: { name: string };
+  service_options: { name: string; form_kind: string };
   clients: { name: string };
 };
 
@@ -218,7 +218,9 @@ export async function loadServiceRow(db: AdminClient, clientId: string, optionId
   const [option, locations] = await Promise.all([
     db
       .from("client_options")
-      .select("id, custom_name, active, updated_at, tariff_kind, tariff_params, form_defaults, service_options(name), clients(name)")
+      .select(
+        "id, custom_name, active, updated_at, tariff_kind, tariff_params, form_defaults, service_options(name, form_kind), clients(name)",
+      )
       .eq("id", optionId)
       .eq("client_id", clientId)
       .returns<ServiceOptionRow[]>()
@@ -237,6 +239,7 @@ export async function loadServiceRow(db: AdminClient, clientId: string, optionId
     id: row.id,
     name: row.custom_name ?? row.service_options.name,
     catalogName: row.service_options.name,
+    formKind: row.service_options.form_kind,
     active: row.active,
     updatedAt: row.updated_at,
     tariffKind: row.tariff_kind,

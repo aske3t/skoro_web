@@ -1,12 +1,16 @@
 import type { z } from "zod";
 import type { FieldErrorCode } from "../../leads/schema.ts";
 import { cityDelivery } from "./city-delivery.ts";
+import { task } from "./task.ts";
 import type { FormKind } from "./types.ts";
 
-export type { BuyoutValue, FormKind, FormSummaryContext, FormSummaryLine } from "./types.ts";
+export type { BuyoutValue, FormKind, FormSummaryContext, FormSummaryLine, NamedLocation } from "./types.ts";
 
 // Реестр видов форм: новый вид добавляется кодом (ADR-0006 §3).
-const FORM_KINDS = new Map<string, FormKind<unknown>>([["city_delivery", cityDelivery]]);
+const FORM_KINDS = new Map<string, FormKind<unknown>>([
+  ["city_delivery", cityDelivery],
+  ["task", task],
+]);
 
 /** Вид формы по `service_options.form_kind`; `null`, если такого вида в коде нет. */
 export function getFormKind(kind: string): FormKind<unknown> | null {

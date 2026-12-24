@@ -1,4 +1,5 @@
 import { deliverOnce, listNotifications, type DeliveryResult } from "../notifications/deliver.ts";
+import { findExpiredMedia, removeMedia } from "../orders/media.ts";
 import { saveOrderMessage } from "../orders/queries.ts";
 import { loadOrderView } from "../orders/status.ts";
 import {
@@ -8,13 +9,16 @@ import {
   findEscalationsToReport,
   findOrdersToEscalate,
   findOrdersWithoutCard,
+  findPriceRequestsToSend,
   markEscalated,
+  PRICE_REQUEST_MAX_ATTEMPTS,
 } from "../orders/sweep.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { botApi } from "./bot-api.ts";
 import { reportDecline, reportEscalation } from "./order-admin.ts";
 import { renderOrderCard } from "./order-callbacks.ts";
 import { sendOrderCard } from "./order-messages.ts";
+import { reportPriceRequest } from "./order-price.ts";
 import { telegramErrorText } from "./telegram-errors.ts";
 
 // Обход заказов раз в минуту (ADR-0006 §9): действия по правилам из `lib/orders/sweep.ts`.
@@ -31,6 +35,10 @@ export type SweepSummary = {
   cardsGivenUp: number;
   /** Правило 3: отказы без причины, о которых админам сообщено «причина не указана». */
   declinesReported: number;
+  /** Правило 4 (P-62): досланные в чат админов «Нужна цена». */
+  priceRequestsSent: number;
+  /** Правило 5 (P-62): удалённые по сроку фото и видео заказов. */
+  mediaRemoved: number;
 };
 
 /** Правило 2 (P-49): досылка карточки, которой нет в группе. Дубль лучше потерянного заказа. */
@@ -51,7 +59,15 @@ async function resendCard(db: AdminClient, orderId: string): Promise<DeliveryRes
 }
 
 export async function runOrderSweep(db: AdminClient, now: Date): Promise<SweepSummary> {
-  const summary: SweepSummary = { escalated: 0, cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0 };
+  const summary: SweepSummary = {
+    escalated: 0,
+    cardsResent: 0,
+    cardsFailed: 0,
+    cardsGivenUp: 0,
+    declinesReported: 0,
+    priceRequestsSent: 0,
+    mediaRemoved: 0,
+  };
 
   // Правило 1: отметка «передан менеджеру», затем сообщение в чат админов. Разделены, чтобы
   // сбой сообщения не потерял передачу: следующий запуск дошлёт его.
@@ -111,6 +127,24 @@ export async function runOrderSweep(db: AdminClient, now: Date): Promise<SweepSu
     } catch (error) {
       console.error(`[sweep] decline report failed, order ${decline.orderId}:`, telegramErrorText(error));
     }
+  }
+
+  for (const orderId of await findPriceRequestsToSend(db, now)) {
+    try {
+      const result = await reportPriceRequest(db, orderId, PRICE_REQUEST_MAX_ATTEMPTS);
+      if (result === "sent") summary.priceRequestsSent += 1;
+    } catch (error) {
+      console.error(`[sweep] price request failed, order ${orderId}:`, telegramErrorText(error));
+    }
+  }
+
+  // Правило 5: файлы без заказа — через сутки, остальные — через 30 дней. Сбой Storage не роняет обход.
+  try {
+    const expired = await findExpiredMedia(db, now);
+    await removeMedia(db, expired);
+    summary.mediaRemoved = expired.length;
+  } catch (error) {
+    console.error("[sweep] media cleanup failed:", telegramErrorText(error));
   }
 
   return summary;

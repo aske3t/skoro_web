@@ -192,3 +192,23 @@ describe("extras: buyout fee (ADR-0008 §3, §4)", () => {
     expect(tariffExtras("per_km", { price: 200 })).toBeNull();
   });
 });
+
+describe("quote: the manager sets the price (P-62)", () => {
+  const refs = { slotSlugs: ["express"], locationIds: [] };
+
+  it("is a valid tariff with empty params", () => {
+    expect(isTariffValid("quote", {}, refs)).toBe(true);
+  });
+
+  it("takes no params: a price in it would look like a tariff that is not applied", () => {
+    expect(isTariffValid("quote", { price: 100 }, refs)).toBe(false);
+  });
+
+  it("never prices an order", () => {
+    expect(quoteTariff("quote", {}, request("express"), CONTEXT)).toEqual(INVALID);
+  });
+
+  it("has no buyout", () => {
+    expect(tariffExtras("quote", {})).toEqual({ buyout: null });
+  });
+});

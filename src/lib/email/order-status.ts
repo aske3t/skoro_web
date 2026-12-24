@@ -16,8 +16,8 @@ export type OrderStatusEmailInput = {
   toAddress: string | null;
   /** `null` — как можно скорее. */
   scheduledFor: string | null;
-  /** Цена услуги, комиссия за выкуп включена (ADR-0008 §4). */
-  total: number;
+  /** Цена услуги, комиссия за выкуп включена (ADR-0008 §4); `null` — договорная, ещё не согласована. */
+  total: number | null;
   buyoutFee: number | null;
   /** Сумма выкупа — возмещение, не цена: отдельной строкой. */
   buyout: BuyoutValue | null;
@@ -78,6 +78,12 @@ function orderNumber(order: { id: string; number: number | null }): string {
   return order.number !== null ? String(order.number) : order.id.slice(0, 8).toUpperCase();
 }
 
+
+/** Цена письма: договорная до согласования (P-62) — прочерк. */
+function priceValue(t: { priceWithFee: (total: number, fee: number) => string }, total: number | null, fee: number | null): string {
+  if (total === null) return "—";
+  return fee === null ? `${total} Kč` : t.priceWithFee(total, fee);
+}
 export function buildOrderStatusEmail(
   order: OrderStatusEmailInput,
   event: OrderEvent,
@@ -91,7 +97,7 @@ export function buildOrderStatusEmail(
     [t.pickup, order.fromAddress ?? "—"],
     [t.delivery, order.toAddress ?? "—"],
     [t.deliveryTime, order.scheduledFor ? formatPragueDateTime(new Date(order.scheduledFor)) : t.deliveryAsap],
-    [t.price, order.buyoutFee === null ? `${order.total} Kč` : t.priceWithFee(order.total, order.buyoutFee)],
+    [t.price, priceValue(t, order.total, order.buyoutFee)],
     ...(order.buyout ? [[t.buyout, t.buyoutValue(order.buyout.amount, order.buyout.orderRef)] as [string, string]] : []),
     [t.payment, t.paymentLabel[order.paymentMethod] ?? order.paymentMethod],
   ];

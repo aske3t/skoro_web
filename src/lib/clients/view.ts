@@ -1,5 +1,7 @@
 // Что админка показывает о клиенте. Без серверного кода: типы и поиск нужны страницам.
 
+import type { ServiceFormKind } from "./constants.ts";
+
 export type ClientListItem = {
   id: string;
   name: string;
@@ -53,6 +55,8 @@ export type TariffLine = {
 export type TariffView =
   | {
       valid: true;
+      /** Договорная цена (P-62): строк цен нет, цену заказа назначает менеджер. */
+      negotiated?: true;
       lines: TariffLine[];
       byLocation: { location: string; lines: TariffLine[] }[];
       /** Комиссия и лимит выкупа (ADR-0008 §4); `null` — выкупа нет. */
@@ -113,8 +117,22 @@ export type OptionFormView = {
  */
 export type ServiceEditView = {
   clientName: string;
-  service: { id: string; name: string; active: boolean; updatedAt: string; hasRoles: boolean; tariffValid: boolean };
-  form: { name: string; points: { pickup: string[]; delivery: string[] }; option: OptionFormView };
+  service: {
+    id: string;
+    name: string;
+    /** `task` — «Задача» (P-62): правится только название. */
+    formKind: string;
+    active: boolean;
+    updatedAt: string;
+    hasRoles: boolean;
+    tariffValid: boolean;
+  };
+  form: {
+    formKind: ServiceFormKind;
+    name: string;
+    points: { pickup: string[]; delivery: string[] };
+    option: OptionFormView;
+  };
   locations: EditLocationView[];
   slots: SlotView[];
 };

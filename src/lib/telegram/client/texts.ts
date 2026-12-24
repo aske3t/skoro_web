@@ -50,6 +50,9 @@ export const TEXT = {
   cancelNo: "Нет",
   cancelButton: (number: number | null) => `❌ Отменить №${number ?? "—"}`,
   orderReceived: (number: number | null) => `Заказ${orderNumber(number)} получен, ждёт подтверждения`,
+  // Договорная цена (P-62): цены в заказе ещё нет.
+  orderAwaitingPrice: (number: number | null) =>
+    `Заказ${orderNumber(number)} получен. Менеджер назначит цену и пришлёт её сюда на подтверждение.`,
   // Статусы заказа клиенту (ADR-0006 §7). Отклонение и отмена — одно сообщение.
   orderStatus: {
     accepted: (number: number | null) => `Заказ${orderNumber(number)} принят в работу.`,

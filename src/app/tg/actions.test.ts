@@ -9,18 +9,27 @@ vi.mock("@/lib/telegram/contacts", () => ({ resolveClientContact: vi.fn() }));
 vi.mock("@/lib/orders/options", () => ({ loadClientOption: vi.fn() }));
 vi.mock("@/lib/orders/queries", () => ({ loadClientLocations: vi.fn(), saveOrderMessage: vi.fn() }));
 vi.mock("@/lib/orders/place-order", () => ({ placeOrder: vi.fn(), previewPrice: vi.fn() }));
+vi.mock("@/lib/orders/media", () => ({
+  claimVideo: vi.fn(),
+  linkMedia: vi.fn(),
+  startVideoUpload: vi.fn(),
+  storePhoto: vi.fn(),
+}));
+vi.mock("@/lib/telegram/order-price", () => ({ reportPriceRequest: vi.fn() }));
 vi.mock("@/lib/telegram/order-messages", () => ({
   sendOrderCard: vi.fn(),
   sendOrderReceived: vi.fn(),
   sendTariffAlert: vi.fn(),
 }));
 
+import { claimVideo, linkMedia, startVideoUpload, storePhoto } from "@/lib/orders/media";
 import { loadClientOption } from "@/lib/orders/options";
 import { placeOrder, previewPrice } from "@/lib/orders/place-order";
 import { loadClientLocations, saveOrderMessage } from "@/lib/orders/queries";
 import { resolveClientContact } from "@/lib/telegram/contacts";
 import { sendOrderCard, sendOrderReceived, sendTariffAlert } from "@/lib/telegram/order-messages";
-import { loadOrderForm, previewOrderPrice, submitOptionOrder } from "./actions";
+import { reportPriceRequest } from "@/lib/telegram/order-price";
+import { loadOrderForm, previewOrderPrice, startOrderVideoUpload, submitOptionOrder } from "./actions";
 
 const CLIENT_TOKEN = "123456:client-test-token";
 const SERVICE_TOKEN = "654321:service-test-token";
@@ -99,6 +108,10 @@ beforeEach(() => {
   vi.mocked(sendOrderReceived).mockResolvedValue();
   vi.mocked(sendTariffAlert).mockResolvedValue();
   vi.mocked(saveOrderMessage).mockResolvedValue();
+  vi.mocked(claimVideo).mockResolvedValue(true);
+  vi.mocked(linkMedia).mockResolvedValue();
+  vi.mocked(storePhoto).mockResolvedValue();
+  vi.mocked(reportPriceRequest).mockResolvedValue("sent");
 });
 
 afterEach(() => {
@@ -325,5 +338,119 @@ describe("submitOptionOrder", () => {
     await runAfter();
     expect(sendTariffAlert).toHaveBeenCalledWith("Клиент А", "Доставка по городу");
     expect(sendOrderCard).not.toHaveBeenCalled();
+  });
+});
+
+describe("submitOptionOrder: a task at a negotiated price (P-62)", () => {
+  const MEDIA_ID = "44444444-4444-4444-8444-444444444444";
+  const NEGOTIATED = { ...PLACED, number: 30, optionName: "Задача", slotLabel: "—", total: null };
+  const jpeg = () => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0])], "a.jpg", { type: "image/jpeg" });
+
+  beforeEach(() => {
+    vi.mocked(placeOrder).mockResolvedValue({ ok: true, order: NEGOTIATED });
+  });
+
+  it("answers without a price and keeps the order away from the group", async () => {
+    expect(await submitOptionOrder(orderForm())).toEqual({ status: "ok", number: 30, total: null });
+    await runAfter();
+    expect(sendOrderCard).not.toHaveBeenCalled();
+  });
+
+  it("asks the admins for the price and tells the client the manager sets it", async () => {
+    await submitOptionOrder(orderForm());
+    expect(reportPriceRequest).not.toHaveBeenCalled();
+    await runAfter();
+    expect(reportPriceRequest).toHaveBeenCalledWith(expect.anything(), "order-1");
+    expect(sendOrderReceived).toHaveBeenCalledWith(42, 30, { negotiated: true });
+  });
+
+  it("stores the photo before the price request, so the admins get its link", async () => {
+    const order: string[] = [];
+    vi.mocked(storePhoto).mockImplementation(async () => void order.push("photo"));
+    vi.mocked(reportPriceRequest).mockImplementation(async () => (order.push("request"), "sent"));
+    await submitOptionOrder(orderForm({ photo: jpeg() }));
+    await runAfter();
+    expect(storePhoto).toHaveBeenCalledWith(expect.anything(), "contact-1", "order-1", { bytes: expect.any(Uint8Array), type: "image/jpeg" });
+    expect(order).toEqual(["photo", "request"]);
+  });
+
+  it("still asks for the price when the photo is not stored", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(storePhoto).mockRejectedValue(new Error("storage down"));
+    await submitOptionOrder(orderForm({ photo: jpeg() }));
+    await runAfter();
+    expect(reportPriceRequest).toHaveBeenCalled();
+    expect(sendOrderReceived).toHaveBeenCalledWith(42, 30, { negotiated: true });
+    error.mockRestore();
+  });
+
+  it("checks the uploaded video, keeps its id out of the form and attaches it to the order", async () => {
+    await submitOptionOrder(orderForm({ videoId: MEDIA_ID }));
+    expect(claimVideo).toHaveBeenCalledWith(expect.anything(), "contact-1", MEDIA_ID, expect.any(Date));
+    expect(vi.mocked(placeOrder).mock.calls[0][1].rawForm).not.toHaveProperty("videoId");
+    expect(linkMedia).toHaveBeenCalledWith(expect.anything(), MEDIA_ID, "order-1");
+  });
+
+  it("refuses a video that is not uploaded or not the contact's before placing the order", async () => {
+    vi.mocked(claimVideo).mockResolvedValue(false);
+    expect(await submitOptionOrder(orderForm({ videoId: MEDIA_ID }))).toEqual({
+      status: "error",
+      code: "validation",
+      fieldErrors: { video: "not_found" },
+    });
+    expect(placeOrder).not.toHaveBeenCalled();
+  });
+
+  it("does not look for a video the form did not send", async () => {
+    await submitOptionOrder(orderForm());
+    expect(claimVideo).not.toHaveBeenCalled();
+    expect(linkMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe("startOrderVideoUpload", () => {
+  const task = () => ({ ...option(), name: "Задача", formKind: "task", tariffKind: "quote", tariffParams: {} });
+  const VIDEO = { type: "video/mp4", size: 1000 };
+
+  it("gives the verified contact a link to upload a video of a task", async () => {
+    vi.mocked(loadClientOption).mockResolvedValue(task());
+    vi.mocked(startVideoUpload).mockResolvedValue({ ok: true, mediaId: "m1", uploadUrl: "https://upload" });
+    expect(await startOrderVideoUpload(initData(), OPTION_ID, VIDEO)).toEqual({
+      status: "ok",
+      mediaId: "m1",
+      uploadUrl: "https://upload",
+    });
+    expect(loadClientOption).toHaveBeenCalledWith(expect.anything(), "client-1", OPTION_ID);
+    expect(startVideoUpload).toHaveBeenCalledWith(expect.anything(), "contact-1", VIDEO, expect.any(Date));
+  });
+
+  it("refuses a form without a video", async () => {
+    expect(await startOrderVideoUpload(initData(), OPTION_ID, VIDEO)).toEqual({ status: "error", code: "option_unavailable" });
+    expect(startVideoUpload).not.toHaveBeenCalled();
+  });
+
+  it("passes on the file problems", async () => {
+    vi.mocked(loadClientOption).mockResolvedValue(task());
+    vi.mocked(startVideoUpload).mockResolvedValue({ ok: false, code: "too_large" });
+    expect(await startOrderVideoUpload(initData(), OPTION_ID, VIDEO)).toEqual({ status: "error", code: "too_large" });
+  });
+
+  it("refuses an outsider and reads only the type and the size", async () => {
+    expect(await startOrderVideoUpload(initData(SERVICE_TOKEN), OPTION_ID, VIDEO)).toEqual({
+      status: "error",
+      code: "unauthorized",
+    });
+    vi.mocked(loadClientOption).mockResolvedValue(task());
+    vi.mocked(startVideoUpload).mockResolvedValue({ ok: false, code: "invalid" });
+    await startOrderVideoUpload(initData(), OPTION_ID, { type: 5, size: "big", extra: 1 } as never);
+    expect(startVideoUpload).toHaveBeenCalledWith(expect.anything(), "contact-1", { type: "", size: 0 }, expect.any(Date));
+  });
+
+  it("reports a failure as a server error", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(loadClientOption).mockResolvedValue(task());
+    vi.mocked(startVideoUpload).mockRejectedValue(new Error("storage down"));
+    expect(await startOrderVideoUpload(initData(), OPTION_ID, VIDEO)).toEqual({ status: "error", code: "server_error" });
+    error.mockRestore();
   });
 });

@@ -202,7 +202,7 @@ describe("loadServiceRow", () => {
     tariff_kind: "flat",
     tariff_params: { price: 150 },
     form_defaults: { points: { pickup: [], delivery: [SHOP] } },
-    service_options: { name: "Забор старый" },
+    service_options: { name: "Забор старый", form_kind: "city_delivery" },
     clients: { name: "Клиент А" },
   };
   const locations = [{ id: SHOP, name: "Магазин", is_pickup: true, is_dropoff: false, active: false }];
@@ -213,6 +213,7 @@ describe("loadServiceRow", () => {
       id: OPTION_ID,
       name: "Забор",
       catalogName: "Забор старый",
+      formKind: "city_delivery",
       active: true,
       updatedAt: "2026-12-22T09:00:00+00:00",
       tariffKind: "flat",
