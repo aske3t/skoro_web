@@ -244,3 +244,39 @@ where n.nspname = 'public';
   ```
 
   Ожидается `true` только у `service_role`.
+
+## 15. «Задача»: миграция `20261224100000_task_orders` (P-62)
+
+> **Статус на 2026-12-24: написана, к удалённой БД не применена.** Проверена агентом на PGlite во временной папке (заглушки таблиц, ролей и `storage.buckets`): тариф `quote` → заказ без цены в `awaiting_price`, с ценой → `invalid_price`; прочие тарифы как раньше; ограничения цены по состоянию; одно видео на заказ; права ниже. В репозитории проверки нет — шаг 4а.
+
+| Объект | anon, authenticated | service_role |
+|---|---|---|
+| `orders.price_state`, `price_offered`, `price_set_*`, `price_note`, `price_confirmed_*` | как у остальных колонок `orders` (кабинет видит только свои строки, политика «own orders») | всё |
+| `create_option_order(…)` — та же сигнатура, `create or replace` | нет `execute` | `execute` |
+| `order_media` (RLS включён, политик нет) | нет прав | `select, insert, update, delete` |
+| бакет `order-media` (`public = false`, 50 МБ, видео и фото) | политик на `storage.objects` для бакета нет — доступа нет | всё (обходит RLS) |
+
+- **[Факт]** Договорная цена: у заказа с тарифом `quote` (вид берётся из `client_options`, не из аргумента) цены нет, `price_state = 'awaiting_price'`; с ценой такой заказ функция отклоняет. Ограничение `orders_price_state_price_check`: в `awaiting_*` цены нет, в `awaiting_confirmation` есть `price_offered`, в `agreed` есть цена. Строки `fixed` (все прежние) не ограничены.
+- **[Факт]** Обход и группа курьеров смотрят только заказы с ценой (`sweep.ts`, коммит `a615826`): заказ без цены курьеры не видят.
+- **[Факт]** Видео браузер загружает сам по подписанной ссылке на загрузку (`createSignedUploadUrl`, 2 часа, один путь). Ссылку выдаёт Server Action после проверки `initData` и контакта; путь — `<contact_id>/<id>.<ext>`. Читать файлы может только сервер; админам он даёт подписанные ссылки на чтение на 7 дней (кнопки в «Нужна цена»).
+- **[Факт]** При заказе сервер проверяет строку `order_media`: этого контакта, без заказа, не старше суток, файл есть в Storage. Видео без заказа — не больше 5 за сутки на контакт.
+- **[Факт]** Срок хранения: обход удаляет файлы без заказа через сутки и все файлы через 30 дней (сначала файл, потом строка). Удалённый заказ или контакт оставляет строку с `null` — файл удалит тот же обход.
+- **[Предп.]** Политики на `storage.objects`, заведённые для других бакетов без условия `bucket_id`, открыли бы и этот бакет. В миграциях проекта политик Storage нет; проверка ниже.
+- **Проверка после применения** (SQL Editor):
+
+  ```sql
+  select id, public, file_size_limit, allowed_mime_types from storage.buckets where id = 'order-media';
+
+  select policyname, cmd, roles, qual from pg_policies where schemaname = 'storage' and tablename = 'objects';
+
+  select r.rolname as role,
+         has_table_privilege(r.rolname, 'public.order_media', 'select') as media_select,
+         has_function_privilege(r.rolname,
+           'public.create_option_order(uuid, uuid, text, jsonb, numeric, jsonb, text, uuid, text, text, timestamptz, text, text)',
+           'execute') as can_order
+  from pg_roles r
+  where r.rolname in ('anon', 'authenticated', 'service_role')
+  order by 1;
+  ```
+
+  Ожидается: бакет `public = false`, `52428800`; политик на `storage.objects` нет (или каждая с условием на свой `bucket_id`); `true` только у `service_role`.
