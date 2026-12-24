@@ -512,6 +512,54 @@ export type Database = {
           },
         ]
       }
+      order_media: {
+        Row: {
+          contact_id: string | null
+          created_at: string
+          id: string
+          kind: string
+          mime: string
+          order_id: string | null
+          path: string
+          size: number
+        }
+        Insert: {
+          contact_id?: string | null
+          created_at?: string
+          id: string
+          kind: string
+          mime: string
+          order_id?: string | null
+          path: string
+          size: number
+        }
+        Update: {
+          contact_id?: string | null
+          created_at?: string
+          id?: string
+          kind?: string
+          mime?: string
+          order_id?: string | null
+          path?: string
+          size?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_media_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "client_contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_media_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       orders: {
         Row: {
           accepted_at: string | null
@@ -536,6 +584,14 @@ export type Database = {
           payment_status: string
           price: number | null
           price_breakdown: Json | null
+          price_confirmed_at: string | null
+          price_confirmed_by: string | null
+          price_confirmed_by_tg_id: number | null
+          price_note: string | null
+          price_offered: number | null
+          price_set_at: string | null
+          price_set_by_tg_id: number | null
+          price_state: string
           recipient_contact: string | null
           scheduled_for: string | null
           slot_id: string | null
@@ -571,6 +627,14 @@ export type Database = {
           payment_status?: string
           price?: number | null
           price_breakdown?: Json | null
+          price_confirmed_at?: string | null
+          price_confirmed_by?: string | null
+          price_confirmed_by_tg_id?: number | null
+          price_note?: string | null
+          price_offered?: number | null
+          price_set_at?: string | null
+          price_set_by_tg_id?: number | null
+          price_state?: string
           recipient_contact?: string | null
           scheduled_for?: string | null
           slot_id?: string | null
@@ -605,6 +669,14 @@ export type Database = {
           payment_status?: string
           price?: number | null
           price_breakdown?: Json | null
+          price_confirmed_at?: string | null
+          price_confirmed_by?: string | null
+          price_confirmed_by_tg_id?: number | null
+          price_note?: string | null
+          price_offered?: number | null
+          price_set_at?: string | null
+          price_set_by_tg_id?: number | null
+          price_state?: string
           recipient_contact?: string | null
           scheduled_for?: string | null
           slot_id?: string | null
@@ -1024,6 +1096,14 @@ export type Database = {
           payment_status: string
           price: number | null
           price_breakdown: Json | null
+          price_confirmed_at: string | null
+          price_confirmed_by: string | null
+          price_confirmed_by_tg_id: number | null
+          price_note: string | null
+          price_offered: number | null
+          price_set_at: string | null
+          price_set_by_tg_id: number | null
+          price_state: string
           recipient_contact: string | null
           scheduled_for: string | null
           slot_id: string | null
