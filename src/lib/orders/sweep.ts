@@ -30,6 +30,9 @@ export function cutoff(now: Date, ageMs: number): string {
 /**
  * Правило 2 — новые заказы без карточки в группе: Telegram её не принял, или `after()` не успел.
  * Только заказы из ботов и кабинета по опциям (`created_via`): старые заказы кабинета карточек не имеют.
+ * Только с ценой: `orders.price` пуст, пока договорная цена не согласована (ADR-0008 §6), и такой
+ * заказ курьерам не показывается. База общая с Preview: этот фильтр должен быть в `main` раньше,
+ * чем в базе появится первый договорной заказ.
  */
 export async function findOrdersWithoutCard(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
   const { data, error } = await db
@@ -38,6 +41,7 @@ export async function findOrdersWithoutCard(db: AdminClient, now: Date, limit = 
     .eq("status", "new")
     .is("tg_message_id", null)
     .not("created_via", "is", null)
+    .not("price", "is", null)
     .lt("created_at", cutoff(now, CARD_RESEND_AFTER_MS))
     .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
     .order("created_at")
@@ -88,7 +92,10 @@ export async function findDeclinesWithoutReason(
     .map((row) => ({ orderId: row.order_id, courierTgId: row.courier_tg_id, courierName: row.courier_name }));
 }
 
-/** Правило 1, шаг 1 — новые заказы старше 10 минут, ещё не переданные менеджеру. */
+/**
+ * Правило 1, шаг 1 — новые заказы старше 10 минут, ещё не переданные менеджеру. Заказ без цены
+ * курьеры не видят (договорная цена не согласована) — «никто не принял» к нему не относится.
+ */
 export async function findOrdersToEscalate(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
   const { data, error } = await db
     .from("orders")
@@ -96,6 +103,7 @@ export async function findOrdersToEscalate(db: AdminClient, now: Date, limit = S
     .eq("status", "new")
     .is("escalated_at", null)
     .not("created_via", "is", null)
+    .not("price", "is", null)
     .lt("created_at", cutoff(now, ESCALATE_AFTER_MS))
     .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
     .order("created_at")
@@ -112,6 +120,7 @@ export async function markEscalated(db: AdminClient, orderId: string, now: Date)
     .eq("id", orderId)
     .eq("status", "new")
     .is("escalated_at", null)
+    .not("price", "is", null)
     .select("id")
     .maybeSingle();
   if (error) throw error;

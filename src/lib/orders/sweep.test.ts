@@ -20,6 +20,8 @@ describe("findOrdersWithoutCard", () => {
     expect(hasCall(calls, "is", "tg_message_id", null)).toBe(true);
     // Старые заказы кабинета (`created_via` пуст) карточек не имеют и не досылаются.
     expect(hasCall(calls, "not", "created_via", "is", null)).toBe(true);
+    // Заказ без цены ждёт менеджера и клиента (договорная цена, ADR-0008 §6): курьерам его не слать.
+    expect(hasCall(calls, "not", "price", "is", null)).toBe(true);
     expect(argsOf(calls, "lt")).toEqual(["created_at", "2026-12-15T11:59:00.000Z"]);
     expect(argsOf(calls, "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
     expect(argsOf(calls, "order")).toEqual(["created_at"]);
@@ -77,6 +79,8 @@ describe("escalation rules", () => {
     expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
     expect(hasCall(queries[0], "is", "escalated_at", null)).toBe(true);
     expect(hasCall(queries[0], "not", "created_via", "is", null)).toBe(true);
+    // Курьеры не видят заказ без цены: передавать менеджеру «непринятый» нечего.
+    expect(hasCall(queries[0], "not", "price", "is", null)).toBe(true);
     expect(argsOf(queries[0], "lt")).toEqual(["created_at", "2026-12-15T11:50:00.000Z"]);
     // Старые заказы (старше суток) не всплывают в чате админов разом.
     expect(argsOf(queries[0], "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
@@ -88,6 +92,7 @@ describe("escalation rules", () => {
     expect(argsOf(queries[0], "update")).toEqual([{ escalated_at: NOW.toISOString() }]);
     expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
     expect(hasCall(queries[0], "is", "escalated_at", null)).toBe(true);
+    expect(hasCall(queries[0], "not", "price", "is", null)).toBe(true);
     expect(await markEscalated(fakeSupabase([ok(null)]).db, "o1", NOW)).toBe(false);
   });
 
