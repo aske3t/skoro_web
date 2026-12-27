@@ -25,6 +25,16 @@ describe("clientCancelRule", () => {
     expect(clientCancelRule({ status: "delivered", scheduledFor: at(300), slotSlug: "slot_day" }, NOW)).toBe("closed");
     expect(clientCancelRule({ status: "cancelled", scheduledFor: at(300), slotSlug: "slot_day" }, NOW)).toBe("closed");
   });
+
+  it("always allows a negotiated order before the price is agreed (ADR-0008 §6)", () => {
+    for (const priceState of ["awaiting_price", "awaiting_confirmation"]) {
+      expect(clientCancelRule({ status: "new", scheduledFor: null, slotSlug: null, priceState }, NOW)).toBe("ok");
+      expect(clientCancelRule({ status: "new", scheduledFor: at(5), slotSlug: null, priceState }, NOW)).toBe("ok");
+      expect(clientCancelRule({ status: "cancelled", scheduledFor: null, slotSlug: null, priceState }, NOW)).toBe("closed");
+    }
+    // После согласования — обычное правило.
+    expect(clientCancelRule({ status: "new", scheduledFor: null, slotSlug: null, priceState: "agreed" }, NOW)).toBe("express");
+  });
 });
 
 const row = (overrides = {}) => ({
@@ -38,7 +48,7 @@ const row = (overrides = {}) => ({
 describe("checkClientCancel", () => {
   it("checks only the client's own order", async () => {
     const { db, queries } = fakeSupabase([ok(row())]);
-    expect(await checkClientCancel(db, "client-1", "o1", NOW)).toEqual({ number: 21, rule: "ok" });
+    expect(await checkClientCancel(db, "client-1", "o1", NOW)).toEqual({ number: 21, rule: "ok", beforeAgreement: false });
     expect(hasCall(queries[0], "eq", "client_id", "client-1")).toBe(true);
     expect(await checkClientCancel(fakeSupabase([ok(null)]).db, "client-1", "o1", NOW)).toBeNull();
   });
@@ -51,6 +61,21 @@ describe("cancelOrderByClient", () => {
     expect(argsOf(queries[1], "update")).toEqual([{ status: "cancelled", cancelled_at: NOW.toISOString(), cancelled_by: "client" }]);
     expect(argsOf(queries[1], "in")).toEqual(["status", ["new", "in_progress"]]);
     expect(hasCall(queries[1], "eq", "client_id", "client-1")).toBe(true);
+  });
+
+  it("cancels a negotiated order only while its price is still not agreed", async () => {
+    const awaiting = row({ scheduled_for: null, delivery_slots: null, price_state: "awaiting_confirmation" });
+    const { db, queries } = fakeSupabase([ok(awaiting), ok({ id: "o1" })]);
+    expect(await cancelOrderByClient(db, { clientId: "client-1", orderId: "o1", now: NOW })).toEqual({ code: "ok", number: 21 });
+    expect(queries[1]).toContainEqual(["in", "price_state", ["awaiting_price", "awaiting_confirmation"]]);
+  });
+
+  it("checks the usual rule again when the price got agreed meanwhile", async () => {
+    const awaiting = row({ scheduled_for: null, delivery_slots: null, price_state: "awaiting_confirmation" });
+    const agreed = { ...awaiting, price_state: "agreed" };
+    const { db, queries } = fakeSupabase([ok(awaiting), ok(null), ok(agreed)]);
+    expect(await cancelOrderByClient(db, { clientId: "client-1", orderId: "o1", now: NOW })).toEqual({ code: "forbidden", rule: "express" });
+    expect(queries).toHaveLength(3);
   });
 
   it("does not touch an order the rule forbids", async () => {

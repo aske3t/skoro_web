@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { argsOf, fail, fakeSupabase, hasCall, ok } from "@/test-utils/fake-supabase";
+import { FIXED_PRICE_DEAL } from "./price-state";
 import { applyOrderAction, eventOfAction, eventOfStatus, loadOrderView, ORDER_ACTIONS } from "./status";
 
 const ORDER_ID = "33333333-3333-4333-8333-333333333333";
@@ -153,8 +154,35 @@ describe("loadOrderView", () => {
         { courierTgId: 400, courierName: "Ольга", reason: "далеко", createdAt: "2026-11-05T13:02:00Z" },
         { courierTgId: 401, courierName: "Пётр", reason: null, createdAt: "2026-11-05T13:04:00Z" },
       ],
+      priceDeal: FIXED_PRICE_DEAL,
     });
     expect(hasCall(queries[0], "eq", "id", ORDER_ID)).toBe(true);
+  });
+
+  it("reads the negotiated price: who set it and who agreed", async () => {
+    const deal = {
+      price_state: "agreed",
+      price: 450,
+      price_offered: 450,
+      price_note: "С ожиданием",
+      price_set_by_tg_id: 100,
+      price_set_at: "2026-11-05T13:10:00.000Z",
+      price_confirmed_by: "admin",
+      price_confirmed_by_tg_id: 101,
+      price_confirmed_at: "2026-11-05T13:20:00.000Z",
+    };
+    const view = await loadOrderView(fakeSupabase([ok(row(deal))]).db, ORDER_ID);
+    expect(view?.total).toBe(450);
+    expect(view?.priceDeal).toEqual({
+      state: "agreed",
+      offered: 450,
+      note: "С ожиданием",
+      setByTgId: 100,
+      setAt: "2026-11-05T13:10:00.000Z",
+      confirmedBy: "admin",
+      confirmedByTgId: 101,
+      confirmedAt: "2026-11-05T13:20:00.000Z",
+    });
   });
 
   it("names the drop-off point in a delivery to a depot", async () => {

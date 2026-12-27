@@ -8,6 +8,7 @@ const api = {
 vi.mock("./bot-api.ts", () => ({ botApi: vi.fn(() => api) }));
 
 import type { PlacedOrder } from "../orders/place-order";
+import { FIXED_PRICE_DEAL } from "../orders/price-state";
 import type { OrderView } from "../orders/status";
 import { botApi } from "./bot-api.ts";
 import { parseOrderCallback } from "./order-callback";
@@ -159,6 +160,7 @@ describe("card after a button press", () => {
     tgChatId: -100,
     tgMessageId: 55,
     declines: [],
+    priceDeal: FIXED_PRICE_DEAL,
   };
   const SENT = [{ event: "accepted", channel: "telegram", sentAt: "2026-11-05T13:05:01Z", lastError: null }];
   const EMAIL_SENT = [{ event: "accepted", channel: "email", sentAt: "2026-11-05T13:05:01Z", lastError: null }];

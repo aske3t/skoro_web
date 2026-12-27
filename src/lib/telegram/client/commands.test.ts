@@ -28,9 +28,12 @@ function setup(overrides: Partial<ClientDeps> = {}) {
     listOrderOptions: vi.fn(async () => [{ id: "option-1", name: "Доставка по городу" }]),
     orderUrl: (id: string) => `https://example.test/tg/order/${id}`,
     listRecentOrders: vi.fn(async () => []),
-    checkCancel: vi.fn(async () => ({ number: 12, rule: "ok" as const })),
+    checkCancel: vi.fn(async () => ({ number: 12, rule: "ok" as const, beforeAgreement: false })),
     cancelOrder: vi.fn(async () => ({ code: "ok" as const, number: 12 })),
     afterCancel: vi.fn(async () => {}),
+    confirmPrice: vi.fn(async () => ({ code: "ok" as const, number: 30, price: 450 })),
+    declinePrice: vi.fn(async () => ({ code: "ok" as const, number: 30, price: 450 })),
+    afterPriceAgreed: vi.fn(async () => {}),
     ...overrides,
   };
   const bot = new Bot("1:test", {
@@ -184,8 +187,8 @@ describe("menu", () => {
     const { bot, sent, deps } = setup({
       ...asClient,
       listRecentOrders: vi.fn(async () => [
-        { id: "o12", number: 12, optionName: "Доставка по городу", scheduledFor: "2026-07-15T10:05:00Z", status: "in_progress", price: 220, slotSlug: "slot_3h" },
-        { id: "o11", number: 11, optionName: null, scheduledFor: null, status: "new", price: null, slotSlug: "express" },
+        { id: "o12", number: 12, optionName: "Доставка по городу", scheduledFor: "2026-07-15T10:05:00Z", status: "in_progress", price: 220, slotSlug: "slot_3h", priceState: "fixed" as const, priceOffered: null },
+        { id: "o11", number: 11, optionName: null, scheduledFor: null, status: "new", price: null, slotSlug: "express", priceState: "fixed" as const, priceOffered: null },
       ]),
     });
     await bot.handleUpdate(message(MENU.myOrders));
@@ -296,9 +299,9 @@ describe("client cancellation", () => {
     const { bot, sent } = setup({
       ...asClient,
       listRecentOrders: vi.fn(async () => [
-        { id: ORDER_ID, number: 21, optionName: null, scheduledFor: inFuture(120), status: "new", price: 150, slotSlug: "slot_day" },
-        { id: "o22", number: 22, optionName: null, scheduledFor: null, status: "new", price: 240, slotSlug: "express" },
-        { id: "o23", number: 23, optionName: null, scheduledFor: inFuture(30), status: "in_progress", price: 180, slotSlug: "slot_3h" },
+        { id: ORDER_ID, number: 21, optionName: null, scheduledFor: inFuture(120), status: "new", price: 150, slotSlug: "slot_day", priceState: "fixed" as const, priceOffered: null },
+        { id: "o22", number: 22, optionName: null, scheduledFor: null, status: "new", price: 240, slotSlug: "express", priceState: "fixed" as const, priceOffered: null },
+        { id: "o23", number: 23, optionName: null, scheduledFor: inFuture(30), status: "in_progress", price: 180, slotSlug: "slot_3h", priceState: "fixed" as const, priceOffered: null },
       ]),
     });
     await bot.handleUpdate(message(MENU.myOrders));
@@ -325,7 +328,7 @@ describe("client cancellation", () => {
     ["too_late", TEXT.cancelManager],
     ["closed", TEXT.cancelClosed],
   ] as const)("refuses to ask when the order is %s", async (rule, text) => {
-    const { bot, sent } = setup({ ...asClient, checkCancel: vi.fn(async () => ({ number: 12, rule })) });
+    const { bot, sent } = setup({ ...asClient, checkCancel: vi.fn(async () => ({ number: 12, rule, beforeAgreement: false })) });
     await bot.handleUpdate(press(`cc:ask:${ORDER_ID}`));
     expect(answerOf(sent)).toMatchObject({ text, show_alert: true });
     expect(sent.some((s) => s.method === "sendMessage")).toBe(false);
@@ -367,6 +370,100 @@ describe("client cancellation", () => {
     const { bot, sent } = setup({ ...asClient, afterCancel: vi.fn(async () => Promise.reject(new Error("telegram down"))) });
     await bot.handleUpdate(press(`cc:yes:${ORDER_ID}`));
     expect(editOf(sent)?.text).toBe("Заказ №12 отменён.");
+    error.mockRestore();
+  });
+});
+
+describe("price buttons (ADR-0008 §6)", () => {
+  const ORDER = "44444444-4444-4444-8444-444444444444";
+  const STAMP = 1798372800123;
+  function press(data: string): Update {
+    return {
+      update_id: 3,
+      callback_query: {
+        id: "1",
+        from: { id: USER, is_bot: false, first_name: "Анна" },
+        chat_instance: "1",
+        data,
+        message: { message_id: 9, date: 0, chat: { id: USER, type: "private", first_name: "Анна" } },
+      },
+    } as Update;
+  }
+  const call = (sent: Sent[], method: string) => sent.find((s) => s.method === method)?.payload;
+  const buttons = (payload: Record<string, unknown> | undefined) =>
+    (payload?.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat();
+
+  it("fits the button data into 64 bytes", () => {
+    expect(new TextEncoder().encode(`pc:d:${ORDER}:${STAMP}`).length).toBeLessThanOrEqual(64);
+  });
+
+  it("confirms the price of this offer, then hands the order to the couriers", async () => {
+    const { bot, sent, deps } = setup(asClient);
+    await bot.handleUpdate(press(`pc:y:${ORDER}:${STAMP}`));
+    expect(deps.confirmPrice).toHaveBeenCalledWith("client-1", ORDER, STAMP, USER);
+    expect(call(sent, "editMessageText")?.text).toBe("✅ Цена 450 Kč подтверждена. Заказ №30 передан курьерам.");
+    expect(deps.afterPriceAgreed).toHaveBeenCalledWith(ORDER);
+  });
+
+  it("asks before declining and can go back", async () => {
+    const ask = setup(asClient);
+    await ask.bot.handleUpdate(press(`pc:n:${ORDER}:${STAMP}`));
+    expect(ask.deps.declinePrice).not.toHaveBeenCalled();
+    expect(buttons(call(ask.sent, "editMessageReplyMarkup"))).toEqual([
+      { text: TEXT.priceDeclineYes, callback_data: `pc:d:${ORDER}:${STAMP}` },
+      { text: TEXT.priceDeclineBack, callback_data: `pc:b:${ORDER}:${STAMP}` },
+    ]);
+
+    const back = setup(asClient);
+    await back.bot.handleUpdate(press(`pc:b:${ORDER}:${STAMP}`));
+    expect(buttons(call(back.sent, "editMessageReplyMarkup"))).toEqual([
+      { text: TEXT.priceConfirm, callback_data: `pc:y:${ORDER}:${STAMP}` },
+      { text: TEXT.priceDecline, callback_data: `pc:n:${ORDER}:${STAMP}` },
+    ]);
+  });
+
+  it("declines: the order is cancelled and everyone is told", async () => {
+    const { bot, sent, deps } = setup(asClient);
+    await bot.handleUpdate(press(`pc:d:${ORDER}:${STAMP}`));
+    expect(deps.declinePrice).toHaveBeenCalledWith("client-1", ORDER, STAMP, USER);
+    expect(call(sent, "editMessageText")?.text).toBe("Вы отказались от цены. Заказ №30 отменён.");
+    expect(deps.afterCancel).toHaveBeenCalledWith(ORDER);
+    expect(deps.afterPriceAgreed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ code: "stale" as const, number: 30 }, TEXT.priceStale, TEXT.priceStale],
+    [{ code: "closed" as const, number: 30 }, TEXT.priceClosed, TEXT.priceClosed],
+    [{ code: "already_agreed" as const, number: 30, price: 450 }, "Цена заказа №30 уже подтверждена.", "✅ Цена 450 Kč подтверждена. Заказ №30 передан курьерам."],
+  ])("answers an old or repeated press: %o", async (result, alert, edited) => {
+    const { bot, sent, deps } = setup({ ...asClient, confirmPrice: vi.fn(async () => result) });
+    await bot.handleUpdate(press(`pc:y:${ORDER}:${STAMP}`));
+    expect(call(sent, "answerCallbackQuery")).toMatchObject({ text: alert, show_alert: true });
+    expect(call(sent, "editMessageText")?.text).toBe(edited);
+    expect(deps.afterPriceAgreed).not.toHaveBeenCalled();
+  });
+
+  it("refuses a guest, another company's order and damaged data", async () => {
+    const guest = setup();
+    await guest.bot.handleUpdate(press(`pc:y:${ORDER}:${STAMP}`));
+    expect(guest.deps.confirmPrice).not.toHaveBeenCalled();
+    expect(call(guest.sent, "answerCallbackQuery")).toMatchObject({ text: TEXT.notConnected });
+
+    const foreign = setup({ ...asClient, confirmPrice: vi.fn(async () => ({ code: "not_found" as const })) });
+    await foreign.bot.handleUpdate(press(`pc:y:${ORDER}:${STAMP}`));
+    expect(call(foreign.sent, "editMessageText")).toBeUndefined();
+
+    const damaged = setup(asClient);
+    await damaged.bot.handleUpdate(press(`pc:y:abc:${STAMP}`));
+    await damaged.bot.handleUpdate(press(`pc:y:${ORDER}:x`));
+    expect(damaged.deps.confirmPrice).not.toHaveBeenCalled();
+  });
+
+  it("keeps the agreed price when the card fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bot, sent } = setup({ ...asClient, afterPriceAgreed: vi.fn(async () => Promise.reject(new Error("telegram down"))) });
+    await bot.handleUpdate(press(`pc:y:${ORDER}:${STAMP}`));
+    expect(call(sent, "editMessageText")?.text).toContain("подтверждена");
     error.mockRestore();
   });
 });

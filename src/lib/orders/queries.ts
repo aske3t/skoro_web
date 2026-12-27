@@ -1,5 +1,6 @@
 import type { Tables } from "@/types/database";
 import type { AdminClient } from "../supabase/admin.ts";
+import { toPriceState, type PriceState } from "./price-state.ts";
 import type { ServiceHours } from "./slot.ts";
 
 export type SlotData = {
@@ -58,6 +59,9 @@ export type RecentOrder = {
   price: number | null;
   /** Слаг слота — для правила отмены клиентом (экспресс не отменяется). */
   slotSlug: string | null;
+  /** Договорная цена (ADR-0008 §6): состояние и цена, которую назначил менеджер. */
+  priceState: PriceState;
+  priceOffered: number | null;
 };
 
 type RecentOrderRow = {
@@ -66,6 +70,8 @@ type RecentOrderRow = {
   scheduled_for: string | null;
   status: string;
   price: number | null;
+  price_state: string;
+  price_offered: number | null;
   client_options: { custom_name: string | null; service_options: { name: string } | null } | null;
   delivery_slots: { slug: string } | null;
 };
@@ -74,7 +80,9 @@ type RecentOrderRow = {
 export async function listRecentOrders(db: AdminClient, clientId: string, limit = 10): Promise<RecentOrder[]> {
   const { data, error } = await db
     .from("orders")
-    .select("id, number, scheduled_for, status, price, client_options(custom_name, service_options(name)), delivery_slots(slug)")
+    .select(
+      "id, number, scheduled_for, status, price, price_state, price_offered, client_options(custom_name, service_options(name)), delivery_slots(slug)",
+    )
     .eq("client_id", clientId)
     .order("created_at", { ascending: false })
     .limit(limit)
@@ -89,5 +97,7 @@ export async function listRecentOrders(db: AdminClient, clientId: string, limit 
     status: row.status,
     price: row.price,
     slotSlug: row.delivery_slots?.slug ?? null,
+    priceState: toPriceState(row.price_state),
+    priceOffered: row.price_offered ?? null,
   }));
 }

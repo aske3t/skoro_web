@@ -6,6 +6,7 @@ import {
   findEscalationsToReport,
   findOrdersToEscalate,
   findOrdersWithoutCard,
+  findPriceRemindersToSend,
   findPriceRequestsToSend,
   markEscalated,
   SWEEP_LIMIT,
@@ -21,24 +22,45 @@ describe("cutoff", () => {
 
 describe("findOrdersWithoutCard", () => {
   it("finds new option orders without a card, older than a minute, oldest first", async () => {
-    const { db, queries } = fakeSupabase([ok([{ id: "o1" }, { id: "o2" }])]);
-    expect(await findOrdersWithoutCard(db, NOW)).toEqual(["o1", "o2"]);
+    const { db, queries } = fakeSupabase([
+      ok([
+        { id: "o1", created_at: "2026-12-15T11:00:00+00:00" },
+        { id: "o2", created_at: "2026-12-15T11:30:00+00:00" },
+      ]),
+      ok([{ id: "n1", price_confirmed_at: "2026-12-15T11:10:00+00:00" }]),
+    ]);
+    expect(await findOrdersWithoutCard(db, NOW)).toEqual(["o1", "n1", "o2"]);
 
-    const calls = queries[0];
-    expect(hasCall(calls, "eq", "status", "new")).toBe(true);
-    expect(hasCall(calls, "is", "tg_message_id", null)).toBe(true);
-    // Старые заказы кабинета (`created_via` пуст) карточек не имеют и не досылаются.
-    expect(hasCall(calls, "not", "created_via", "is", null)).toBe(true);
-    // Заказ без цены ждёт менеджера и клиента (договорная цена, ADR-0008 §6): курьерам его не слать.
-    expect(hasCall(calls, "not", "price", "is", null)).toBe(true);
-    expect(argsOf(calls, "lt")).toEqual(["created_at", "2026-12-15T11:59:00.000Z"]);
-    expect(argsOf(calls, "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
-    expect(argsOf(calls, "order")).toEqual(["created_at"]);
-    expect(argsOf(calls, "limit")).toEqual([SWEEP_LIMIT]);
+    const [fixed, agreed] = queries;
+    for (const calls of queries) {
+      expect(hasCall(calls, "eq", "status", "new")).toBe(true);
+      expect(hasCall(calls, "is", "tg_message_id", null)).toBe(true);
+      // Старые заказы кабинета (`created_via` пуст) карточек не имеют и не досылаются.
+      expect(hasCall(calls, "not", "created_via", "is", null)).toBe(true);
+      // Заказ без цены ждёт менеджера и клиента (договорная цена, ADR-0008 §6): курьерам его не слать.
+      expect(hasCall(calls, "not", "price", "is", null)).toBe(true);
+      expect(argsOf(calls, "limit")).toEqual([SWEEP_LIMIT]);
+    }
+    expect(hasCall(fixed, "eq", "price_state", "fixed")).toBe(true);
+    expect(argsOf(fixed, "lt")).toEqual(["created_at", "2026-12-15T11:59:00.000Z"]);
+    expect(argsOf(fixed, "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
+    expect(argsOf(fixed, "order")).toEqual(["created_at"]);
+    // Договорной — от согласования цены: до него курьеры заказ не видели.
+    expect(hasCall(agreed, "eq", "price_state", "agreed")).toBe(true);
+    expect(argsOf(agreed, "lt")).toEqual(["price_confirmed_at", "2026-12-15T11:59:00.000Z"]);
+    expect(argsOf(agreed, "gt")).toEqual(["price_confirmed_at", "2026-12-14T12:00:00.000Z"]);
+  });
+
+  it("keeps to the limit across both lists", async () => {
+    const rows = (prefix: string, time: string) =>
+      Array.from({ length: SWEEP_LIMIT }, (_, i) => ({ id: `${prefix}${i}`, [time]: new Date(Date.UTC(2026, 11, 15, 10, i)).toISOString() }));
+    const { db } = fakeSupabase([ok(rows("f", "created_at")), ok(rows("a", "price_confirmed_at"))]);
+    expect(await findOrdersWithoutCard(db, NOW)).toHaveLength(SWEEP_LIMIT);
   });
 
   it("throws on a database error", async () => {
-    await expect(findOrdersWithoutCard(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
+    await expect(findOrdersWithoutCard(fakeSupabase([fail(), ok([])]).db, NOW)).rejects.toBeTruthy();
+    await expect(findOrdersWithoutCard(fakeSupabase([ok([]), fail()]).db, NOW)).rejects.toBeTruthy();
   });
 });
 
@@ -83,16 +105,26 @@ describe("findDeclinesWithoutReason", () => {
 
 describe("escalation rules", () => {
   it("find new option orders older than 10 minutes that were not handed over", async () => {
-    const { db, queries } = fakeSupabase([ok([{ id: "o1" }])]);
+    const { db, queries } = fakeSupabase([ok([{ id: "o1", created_at: "2026-12-15T11:40:00+00:00" }]), ok([])]);
     expect(await findOrdersToEscalate(db, NOW)).toEqual(["o1"]);
     expect(hasCall(queries[0], "eq", "status", "new")).toBe(true);
     expect(hasCall(queries[0], "is", "escalated_at", null)).toBe(true);
     expect(hasCall(queries[0], "not", "created_via", "is", null)).toBe(true);
     // Курьеры не видят заказ без цены: передавать менеджеру «непринятый» нечего.
     expect(hasCall(queries[0], "not", "price", "is", null)).toBe(true);
+    expect(hasCall(queries[0], "eq", "price_state", "fixed")).toBe(true);
     expect(argsOf(queries[0], "lt")).toEqual(["created_at", "2026-12-15T11:50:00.000Z"]);
     // Старые заказы (старше суток) не всплывают в чате админов разом.
     expect(argsOf(queries[0], "gt")).toEqual(["created_at", "2026-12-14T12:00:00.000Z"]);
+  });
+
+  it("count 10 minutes from the agreed price for a negotiated order (ADR-0008 §6)", async () => {
+    const { db, queries } = fakeSupabase([ok([]), ok([{ id: "n1", price_confirmed_at: "2026-12-15T11:45:00+00:00" }])]);
+    expect(await findOrdersToEscalate(db, NOW)).toEqual(["n1"]);
+    expect(hasCall(queries[1], "eq", "price_state", "agreed")).toBe(true);
+    expect(hasCall(queries[1], "is", "escalated_at", null)).toBe(true);
+    expect(argsOf(queries[1], "lt")).toEqual(["price_confirmed_at", "2026-12-15T11:50:00.000Z"]);
+    expect(argsOf(queries[1], "gt")).toEqual(["price_confirmed_at", "2026-12-14T12:00:00.000Z"]);
   });
 
   it("mark a handover only once and only while the order is new", async () => {
@@ -120,7 +152,7 @@ describe("escalation rules", () => {
   });
 
   it("throw on database errors", async () => {
-    await expect(findOrdersToEscalate(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
+    await expect(findOrdersToEscalate(fakeSupabase([fail(), ok([])]).db, NOW)).rejects.toBeTruthy();
     await expect(markEscalated(fakeSupabase([fail()]).db, "o1", NOW)).rejects.toBeTruthy();
     await expect(findEscalationsToReport(fakeSupabase([ok([{ id: "o1" }]), fail()]).db, NOW)).rejects.toBeTruthy();
   });
@@ -148,5 +180,16 @@ describe("price requests (rule 4, P-62)", () => {
   it("throw on database errors", async () => {
     await expect(findPriceRequestsToSend(fakeSupabase([fail()]).db, NOW)).rejects.toBeTruthy();
     await expect(findPriceRequestsToSend(fakeSupabase([ok([{ id: "o1" }]), fail()]).db, NOW)).rejects.toBeTruthy();
+  });
+});
+
+describe("price reminders (rule 6, ADR-0008 §6)", () => {
+  it("find orders waiting for a price over 30 minutes without a reminder", async () => {
+    const { db, queries } = fakeSupabase([ok([{ id: "o1" }, { id: "o2" }]), ok([{ entity_id: "o2" }])]);
+    expect(await findPriceRemindersToSend(db, NOW)).toEqual(["o1"]);
+    expect(hasCall(queries[0], "eq", "price_state", "awaiting_price")).toBe(true);
+    expect(hasCall(queries[0], "lt", "created_at", "2026-12-15T11:30:00.000Z")).toBe(true);
+    expect(hasCall(queries[0], "gt", "created_at", "2026-12-14T12:00:00.000Z")).toBe(true);
+    expect(hasCall(queries[1], "eq", "event", "price_reminder")).toBe(true);
   });
 });

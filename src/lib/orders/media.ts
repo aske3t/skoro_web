@@ -127,10 +127,11 @@ export async function storePhoto(
   if (error) throw error;
 }
 
-export type OrderMedia = { kind: string; path: string };
+/** `size` — байты: Telegram скачивает по ссылке видео до 20 МБ, фото — до 5 МБ. */
+export type OrderMedia = { kind: string; path: string; size: number };
 
 export async function listOrderMedia(db: AdminClient, orderId: string): Promise<OrderMedia[]> {
-  const { data, error } = await db.from("order_media").select("kind, path").eq("order_id", orderId);
+  const { data, error } = await db.from("order_media").select("kind, path, size").eq("order_id", orderId);
   if (error) throw error;
   return data;
 }

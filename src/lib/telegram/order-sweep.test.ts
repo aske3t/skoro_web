@@ -8,9 +8,11 @@ vi.mock("../orders/sweep.ts", async (importOriginal) => ({
   markEscalated: vi.fn(),
   findEscalationsToReport: vi.fn(),
   findPriceRequestsToSend: vi.fn(),
+  findPriceRemindersToSend: vi.fn(),
 }));
-vi.mock("../orders/media.ts", () => ({ findExpiredMedia: vi.fn(), removeMedia: vi.fn() }));
-vi.mock("./order-price.ts", () => ({ reportPriceRequest: vi.fn() }));
+vi.mock("../orders/media.ts", () => ({ findExpiredMedia: vi.fn(), removeMedia: vi.fn(), listOrderMedia: vi.fn(async () => []) }));
+vi.mock("./order-price.ts", () => ({ reportPriceRequest: vi.fn(), reportPriceReminder: vi.fn() }));
+vi.mock("./order-price-client.ts", () => ({ notifyClientAboutPrice: vi.fn() }));
 vi.mock("../notifications/deliver.ts", () => ({ deliverOnce: vi.fn(), listNotifications: vi.fn(async () => []) }));
 vi.mock("./bot-api.ts", () => ({ botApi: vi.fn(() => ({})) }));
 vi.mock("./order-callbacks.ts", () => ({ renderOrderCard: vi.fn() }));
@@ -28,6 +30,7 @@ import {
   findEscalationsToReport,
   findOrdersToEscalate,
   findOrdersWithoutCard,
+  findPriceRemindersToSend,
   findPriceRequestsToSend,
   markEscalated,
   PRICE_REQUEST_MAX_ATTEMPTS,
@@ -36,7 +39,7 @@ import type { AdminClient } from "../supabase/admin.ts";
 import { reportDecline, reportEscalation } from "./order-admin.ts";
 import { renderOrderCard } from "./order-callbacks.ts";
 import { sendOrderCard } from "./order-messages.ts";
-import { reportPriceRequest } from "./order-price.ts";
+import { reportPriceReminder, reportPriceRequest } from "./order-price.ts";
 import { runOrderSweep } from "./order-sweep";
 
 const db = {} as AdminClient;
@@ -51,6 +54,7 @@ beforeEach(() => {
   vi.mocked(findEscalationsToReport).mockResolvedValue([]);
   vi.mocked(markEscalated).mockResolvedValue(true);
   vi.mocked(findPriceRequestsToSend).mockResolvedValue([]);
+  vi.mocked(findPriceRemindersToSend).mockResolvedValue([]);
   vi.mocked(findExpiredMedia).mockResolvedValue([]);
   vi.mocked(reportEscalation).mockResolvedValue("sent");
   vi.mocked(reportDecline).mockResolvedValue("sent");
@@ -69,7 +73,7 @@ afterEach(() => {
 
 describe("runOrderSweep — card resend", () => {
   it("resends a missing card once, through notifications, and saves where it is", async () => {
-    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 1, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, mediaRemoved: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 1, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, priceRemindersSent: 0, mediaRemoved: 0 });
     expect(deliverOnce).toHaveBeenCalledWith(
       db,
       { entity: "order", entityId: "o1", event: "card", channel: "telegram" },
@@ -89,14 +93,14 @@ describe("runOrderSweep — card resend", () => {
       .mockResolvedValueOnce("exhausted")
       .mockResolvedValueOnce("busy")
       .mockResolvedValueOnce("already_sent");
-    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 1, cardsGivenUp: 1, declinesReported: 0, priceRequestsSent: 0, mediaRemoved: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 1, cardsGivenUp: 1, declinesReported: 0, priceRequestsSent: 0, priceRemindersSent: 0, mediaRemoved: 0 });
   });
 
   it("goes on with the next order when one throws", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(findOrdersWithoutCard).mockResolvedValue(["o1", "o2"]);
     vi.mocked(deliverOnce).mockRejectedValueOnce(new Error("db down")).mockResolvedValueOnce("sent");
-    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 1, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, mediaRemoved: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 1, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, priceRemindersSent: 0, mediaRemoved: 0 });
     error.mockRestore();
   });
 
@@ -112,14 +116,14 @@ describe("runOrderSweep — card resend", () => {
         return "failed";
       }
     });
-    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, mediaRemoved: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 1, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, priceRemindersSent: 0, mediaRemoved: 0 });
     expect(String(thrown)).toContain("order not found");
     expect(sendOrderCard).not.toHaveBeenCalled();
   });
 
   it("does nothing when there is nothing to do", async () => {
     vi.mocked(findOrdersWithoutCard).mockResolvedValue([]);
-    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, mediaRemoved: 0 });
+    expect(await runOrderSweep(db, NOW)).toEqual({ escalated: 0, cardsResent: 0, cardsFailed: 0, cardsGivenUp: 0, declinesReported: 0, priceRequestsSent: 0, priceRemindersSent: 0, mediaRemoved: 0 });
     expect(deliverOnce).not.toHaveBeenCalled();
   });
 });
@@ -148,7 +152,7 @@ describe("runOrderSweep — refusals without a reason", () => {
       { orderId: "o2", courierTgId: 2, courierName: "Б" },
     ]);
     vi.mocked(reportDecline).mockResolvedValueOnce("already_sent").mockRejectedValueOnce(new Error("telegram down"));
-    expect(await runOrderSweep(db, NOW)).toMatchObject({ declinesReported: 0, priceRequestsSent: 0, mediaRemoved: 0 });
+    expect(await runOrderSweep(db, NOW)).toMatchObject({ declinesReported: 0, priceRequestsSent: 0, priceRemindersSent: 0, mediaRemoved: 0 });
     expect(reportDecline).toHaveBeenCalledTimes(2);
     error.mockRestore();
   });
@@ -237,5 +241,23 @@ describe("rule 5: media cleanup (P-62)", () => {
     vi.mocked(removeMedia).mockRejectedValueOnce(new Error("storage down"));
     expect(await runOrderSweep(db, NOW)).toMatchObject({ mediaRemoved: 0 });
     error.mockRestore();
+  });
+});
+
+describe("runOrderSweep — price reminders (rule 6)", () => {
+  it("reminds once about an order waiting for a price", async () => {
+    vi.mocked(findOrdersWithoutCard).mockResolvedValue([]);
+    vi.mocked(findPriceRemindersToSend).mockResolvedValue(["o1"]);
+    vi.mocked(reportPriceReminder).mockResolvedValue("sent");
+    expect(await runOrderSweep(db, NOW)).toMatchObject({ priceRemindersSent: 1 });
+    expect(reportPriceReminder).toHaveBeenCalledWith(db, VIEW, PRICE_REQUEST_MAX_ATTEMPTS);
+  });
+
+  it("keeps sweeping when a reminder fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(findOrdersWithoutCard).mockResolvedValue([]);
+    vi.mocked(findPriceRemindersToSend).mockResolvedValue(["o1"]);
+    vi.mocked(reportPriceReminder).mockRejectedValue(new Error("telegram down"));
+    expect(await runOrderSweep(db, NOW)).toMatchObject({ priceRemindersSent: 0, mediaRemoved: 0 });
   });
 });

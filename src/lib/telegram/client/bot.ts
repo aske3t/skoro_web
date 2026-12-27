@@ -3,6 +3,7 @@ import "server-only";
 import { Bot } from "grammy";
 import { cancelOrderByClient, checkClientCancel } from "../../orders/client-cancel.ts";
 import { listClientOptions } from "../../orders/options.ts";
+import { confirmPrice, declinePrice } from "../../orders/price.ts";
 import { listRecentOrders } from "../../orders/queries.ts";
 import { createAdminClient } from "../../supabase/admin.ts";
 import { TELEGRAM_CLIENT_OPTIONS } from "../api-config.ts";
@@ -10,6 +11,7 @@ import { buildAppUrl } from "../app-url.ts";
 import { botApi } from "../bot-api.ts";
 import { afterClientCancel } from "../client-cancel-effects.ts";
 import { findClientContact, logoutContact, redeemInvite } from "../contacts.ts";
+import { afterPriceAgreed } from "../price-effects.ts";
 import { telegramErrorText } from "../telegram-errors.ts";
 import { registerUserTracking, touchTelegramUser } from "../telegram-users.ts";
 import { registerClientCommands, type LinkedNotice } from "./commands.ts";
@@ -53,6 +55,16 @@ export function createClientBot(): Bot {
     checkCancel: (clientId, orderId) => checkClientCancel(createAdminClient(), clientId, orderId, new Date()),
     cancelOrder: (clientId, orderId) => cancelOrderByClient(createAdminClient(), { clientId, orderId, now: new Date() }),
     afterCancel: (orderId) => afterClientCancel(createAdminClient(), orderId),
+    confirmPrice: (clientId, orderId, offerAt, telegramId) =>
+      confirmPrice(createAdminClient(), {
+        orderId,
+        offerAt,
+        decider: { by: "client", clientId, telegramId },
+        now: new Date(),
+      }),
+    declinePrice: (clientId, orderId, offerAt, telegramId) =>
+      declinePrice(createAdminClient(), { orderId, offerAt, clientId, telegramId, now: new Date() }),
+    afterPriceAgreed: (orderId) => afterPriceAgreed(createAdminClient(), orderId, null),
   });
 
   // Без обработчика grammY при ошибке в хендлере останавливает polling, и бот «молчит».

@@ -8,6 +8,7 @@ import {
 } from "../options/forms/index.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { buyoutFeeOf, type PlacedOrder } from "./place-order.ts";
+import { toPriceState, type PriceConfirmedBy, type PriceDeal } from "./price-state.ts";
 
 // Статусы заказа и переходы (ADR-0005 §4). Значения order_status не меняются; каждый переход —
 // условный update «из ожидаемого статуса», поэтому повтор нажатия или гонка двух админов дают
@@ -130,6 +131,8 @@ export type OrderView = PlacedOrder & {
   tgMessageId: number | null;
   /** Отказы курьеров, по времени; причина `null` — ещё не указана. */
   declines: OrderDecline[];
+  /** Договорная цена (ADR-0008 §6); у обычного заказа — `fixed`. */
+  priceDeal: PriceDeal;
 };
 
 export type OrderDecline = { courierTgId: number; courierName: string; reason: string | null; createdAt: string };
@@ -137,6 +140,7 @@ export type OrderDecline = { courierTgId: number; courierName: string; reason: s
 const VIEW_COLUMNS =
   "id, number, status, price, price_breakdown, form_data, from_address, to_address, scheduled_for, accepted_at, delivered_at, cancelled_at, cancelled_by, " +
   "handled_by_name, accepted_by_tg_id, accepted_by_name, escalated_at, tg_chat_id, tg_message_id, " +
+  "price_state, price_offered, price_note, price_set_by_tg_id, price_set_at, price_confirmed_by, price_confirmed_by_tg_id, price_confirmed_at, " +
   "clients(name), client_contacts(name, phone, email, telegram_user_id), " +
   "client_options(custom_name, service_options(name, form_kind)), " +
   "order_declines(courier_tg_id, courier_name, reason, created_at)";
@@ -161,6 +165,14 @@ type ViewRow = {
   escalated_at: string | null;
   tg_chat_id: number | null;
   tg_message_id: number | null;
+  price_state: string;
+  price_offered: number | null;
+  price_note: string | null;
+  price_set_by_tg_id: number | null;
+  price_set_at: string | null;
+  price_confirmed_by: string | null;
+  price_confirmed_by_tg_id: number | null;
+  price_confirmed_at: string | null;
   order_declines: { courier_tg_id: number; courier_name: string; reason: string | null; created_at: string }[] | null;
   clients: { name: string } | null;
   client_contacts: { name: string; phone: string | null; email: string | null; telegram_user_id: number | null } | null;
@@ -186,6 +198,20 @@ const breakdownSchema = z
 function buyoutFeeOfRow(row: ViewRow): number | null {
   const parsed = breakdownSchema.parse(row.price_breakdown);
   return parsed ? buyoutFeeOf(parsed) : null;
+}
+
+function priceDealOf(row: ViewRow): PriceDeal {
+  const by = row.price_confirmed_by;
+  return {
+    state: toPriceState(row.price_state),
+    offered: row.price_offered ?? null,
+    note: row.price_note ?? null,
+    setByTgId: row.price_set_by_tg_id ?? null,
+    setAt: row.price_set_at ?? null,
+    confirmedBy: by === "client" || by === "admin" ? (by as PriceConfirmedBy) : null,
+    confirmedByTgId: row.price_confirmed_by_tg_id ?? null,
+    confirmedAt: row.price_confirmed_at ?? null,
+  };
 }
 
 const pointName = (location: { name: string; address: string } | null) =>
@@ -258,5 +284,6 @@ export async function loadOrderView(db: AdminClient, orderId: string): Promise<O
     declines: (data.order_declines ?? [])
       .map((d) => ({ courierTgId: d.courier_tg_id, courierName: d.courier_name, reason: d.reason, createdAt: d.created_at }))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    priceDeal: priceDealOf(data),
   };
 }

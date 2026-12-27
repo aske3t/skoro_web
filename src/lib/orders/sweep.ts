@@ -27,27 +27,62 @@ export function cutoff(now: Date, ageMs: number): string {
   return new Date(now.getTime() - ageMs).toISOString();
 }
 
+type Timed = { id: string; at: string };
+
+/** Два списка, каждый — по возрастанию времени, в один: сначала самые старые, не больше `limit`. */
+function oldestFirst(lists: Timed[][], limit: number): string[] {
+  return lists
+    .flat()
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    .slice(0, limit)
+    .map((row) => row.id);
+}
+
+/**
+ * Новые заказы для правил 1 и 2. Обычный заказ (`fixed`) отсчитывает время от создания, договорной
+ * (`agreed`) — от согласования цены (ADR-0008 §6): до него курьеры заказ не видели. Заказы, которые
+ * ждут цену (`awaiting_*`, цены нет), не берутся вовсе. Только заказы из ботов и кабинета по опциям
+ * (`created_via`): старые заказы кабинета карточек не имеют.
+ */
+async function findNewOrders(
+  db: AdminClient,
+  now: Date,
+  ageMs: number,
+  only: { column: "tg_message_id" | "escalated_at" },
+  limit: number,
+): Promise<string[]> {
+  const query = (state: "fixed" | "agreed", time: "created_at" | "price_confirmed_at") =>
+    db
+      .from("orders")
+      .select(`id, ${time}`)
+      .eq("status", "new")
+      .is(only.column, null)
+      .not("created_via", "is", null)
+      .not("price", "is", null)
+      .eq("price_state", state)
+      .lt(time, cutoff(now, ageMs))
+      .gt(time, cutoff(now, ORDER_WINDOW_MS))
+      .order(time)
+      .limit(limit)
+      .returns<Record<string, string>[]>();
+  const [fixed, agreed] = await Promise.all([query("fixed", "created_at"), query("agreed", "price_confirmed_at")]);
+  if (fixed.error) throw fixed.error;
+  if (agreed.error) throw agreed.error;
+  return oldestFirst(
+    [
+      fixed.data.map((row) => ({ id: row.id, at: row.created_at })),
+      agreed.data.map((row) => ({ id: row.id, at: row.price_confirmed_at })),
+    ],
+    limit,
+  );
+}
+
 /**
  * Правило 2 — новые заказы без карточки в группе: Telegram её не принял, или `after()` не успел.
- * Только заказы из ботов и кабинета по опциям (`created_via`): старые заказы кабинета карточек не имеют.
- * Только с ценой: `orders.price` пуст, пока договорная цена не согласована (ADR-0008 §6), и такой
- * заказ курьерам не показывается. База общая с Preview: этот фильтр должен быть в `main` раньше,
- * чем в базе появится первый договорной заказ.
+ * Только с ценой: пока договорная цена не согласована (ADR-0008 §6), заказ курьерам не показывается.
  */
 export async function findOrdersWithoutCard(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
-  const { data, error } = await db
-    .from("orders")
-    .select("id")
-    .eq("status", "new")
-    .is("tg_message_id", null)
-    .not("created_via", "is", null)
-    .not("price", "is", null)
-    .lt("created_at", cutoff(now, CARD_RESEND_AFTER_MS))
-    .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
-    .order("created_at")
-    .limit(limit);
-  if (error) throw error;
-  return data.map((row) => row.id);
+  return findNewOrders(db, now, CARD_RESEND_AFTER_MS, { column: "tg_message_id" }, limit);
 }
 
 export type UnexplainedDecline = { orderId: string; courierTgId: number; courierName: string };
@@ -93,23 +128,12 @@ export async function findDeclinesWithoutReason(
 }
 
 /**
- * Правило 1, шаг 1 — новые заказы старше 10 минут, ещё не переданные менеджеру. Заказ без цены
- * курьеры не видят (договорная цена не согласована) — «никто не принял» к нему не относится.
+ * Правило 1, шаг 1 — новые заказы, которые 10 минут никто не принял, ещё не переданные менеджеру.
+ * Договорной заказ — 10 минут от согласования цены; пока цена не согласована, курьеры его не видят
+ * и «никто не принял» к нему не относится (ADR-0008 §6).
  */
 export async function findOrdersToEscalate(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
-  const { data, error } = await db
-    .from("orders")
-    .select("id")
-    .eq("status", "new")
-    .is("escalated_at", null)
-    .not("created_via", "is", null)
-    .not("price", "is", null)
-    .lt("created_at", cutoff(now, ESCALATE_AFTER_MS))
-    .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
-    .order("created_at")
-    .limit(limit);
-  if (error) throw error;
-  return data.map((row) => row.id);
+  return findNewOrders(db, now, ESCALATE_AFTER_MS, { column: "escalated_at" }, limit);
 }
 
 /** Условная отметка «передан менеджеру»: только у нового и ещё не переданного заказа. `false` — успели раньше. */
@@ -158,18 +182,23 @@ export async function findEscalationsToReport(db: AdminClient, now: Date, limit 
 
 /** Сколько раз обход пробует сообщить админам, что заказ ждёт цену. */
 export const PRICE_REQUEST_MAX_ATTEMPTS = 5;
+/** Цену не назначили за это время — одно напоминание в чат админов (ADR-0008 §6). */
+export const PRICE_REMINDER_AFTER_MS = 30 * 60_000;
 
-/**
- * Правило 4 (P-62) — договорные заказы, которые ждут цену, а сообщения «Нужна цена» в чате админов нет:
- * `after()` не успел или Telegram не принял. Без него заказ так и ждал бы, никому не видный.
- */
-export async function findPriceRequestsToSend(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
+/** Заказы, которые ждут цену дольше `ageMs`, а сообщения `event` в чате админов ещё нет. */
+async function awaitingPriceWithout(
+  db: AdminClient,
+  now: Date,
+  ageMs: number,
+  event: string,
+  limit: number,
+): Promise<string[]> {
   const candidates = await db
     .from("orders")
     .select("id")
     .eq("status", "new")
     .eq("price_state", "awaiting_price")
-    .lt("created_at", cutoff(now, CARD_RESEND_AFTER_MS))
+    .lt("created_at", cutoff(now, ageMs))
     .gt("created_at", cutoff(now, ORDER_WINDOW_MS))
     .order("created_at")
     .limit(DECLINE_CANDIDATES_LIMIT);
@@ -181,10 +210,23 @@ export async function findPriceRequestsToSend(db: AdminClient, now: Date, limit 
     .from("notifications")
     .select("entity_id")
     .eq("entity", "order")
-    .eq("event", "price_request")
+    .eq("event", event)
     .in("entity_id", ids)
     .not("sent_at", "is", null);
   if (sent.error) throw sent.error;
   const reported = new Set(sent.data.map((n) => n.entity_id));
   return ids.filter((id) => !reported.has(id)).slice(0, limit);
+}
+
+/**
+ * Правило 4 (P-62) — договорные заказы, которые ждут цену, а сообщения «Нужна цена» в чате админов нет:
+ * `after()` не успел или Telegram не принял. Без него заказ так и ждал бы, никому не видный.
+ */
+export async function findPriceRequestsToSend(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
+  return awaitingPriceWithout(db, now, CARD_RESEND_AFTER_MS, "price_request", limit);
+}
+
+/** Правило 6 (ADR-0008 §6) — цену не назначили за 30 минут: напоминание, одно на заказ. */
+export async function findPriceRemindersToSend(db: AdminClient, now: Date, limit = SWEEP_LIMIT): Promise<string[]> {
+  return awaitingPriceWithout(db, now, PRICE_REMINDER_AFTER_MS, "price_reminder", limit);
 }

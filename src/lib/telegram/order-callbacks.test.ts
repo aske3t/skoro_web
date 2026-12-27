@@ -1,6 +1,7 @@
 import { Bot } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIXED_PRICE_DEAL } from "../orders/price-state";
 import type { OrderView } from "../orders/status";
 import { buildOrderCallback } from "./order-callback";
 import { registerOrderCallbacks, retryAnswer, type OrderCallbackDeps } from "./order-callbacks";
@@ -41,6 +42,7 @@ const VIEW: OrderView = {
   tgChatId: -100,
   tgMessageId: 55,
   declines: [],
+  priceDeal: FIXED_PRICE_DEAL,
 };
 const NEW_VIEW: OrderView = { ...VIEW, status: "new", acceptedAt: null, acceptedByTgId: null, acceptedByName: null };
 

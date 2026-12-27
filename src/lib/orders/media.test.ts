@@ -140,7 +140,7 @@ describe("storePhoto", () => {
 
 describe("listOrderMedia", () => {
   it("gives the files of the order", async () => {
-    const rows = [{ kind: "video", path: "a.mp4" }];
+    const rows = [{ kind: "video", path: "a.mp4", size: 1024 }];
     const { db, queries } = fakeSupabase([ok(rows)]);
     expect(await listOrderMedia(db, ORDER)).toEqual(rows);
     expect(hasCall(queries[0], "eq", "order_id", ORDER)).toBe(true);

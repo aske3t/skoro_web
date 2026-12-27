@@ -84,6 +84,33 @@ function priceValue(t: { priceWithFee: (total: number, fee: number) => string },
   if (total === null) return "—";
   return fee === null ? `${total} Kč` : t.priceWithFee(total, fee);
 }
+/** Строки сводки заказа в письме: адреса, время, цена, выкуп, оплата. Общие для писем о статусе и о цене. */
+export function orderEmailRows(order: OrderStatusEmailInput, locale: EmailLocale = "cs"): [string, string][] {
+  const t = TEMPLATES[locale];
+  return [
+    [t.pickup, order.fromAddress ?? "—"],
+    [t.delivery, order.toAddress ?? "—"],
+    [t.deliveryTime, order.scheduledFor ? formatPragueDateTime(new Date(order.scheduledFor)) : t.deliveryAsap],
+    [t.price, priceValue(t, order.total, order.buyoutFee)],
+    ...(order.buyout ? [[t.buyout, t.buyoutValue(order.buyout.amount, order.buyout.orderRef)] as [string, string]] : []),
+    [t.payment, t.paymentLabel[order.paymentMethod] ?? order.paymentMethod],
+  ];
+}
+
+/** Общие подписи письма о заказе: заголовок, приветствие, подпись. */
+export function orderEmailFrame(order: OrderStatusEmailInput, locale: EmailLocale = "cs") {
+  const t = TEMPLATES[locale];
+  return {
+    number: orderNumber(order),
+    heading: t.order(orderNumber(order)),
+    greeting: t.greeting(order.contactName?.trim() || null),
+    summaryTitle: t.summary,
+    supportLabel: t.support,
+    callLabel: t.call,
+    signature: t.signature,
+  };
+}
+
 export function buildOrderStatusEmail(
   order: OrderStatusEmailInput,
   event: OrderEvent,
@@ -92,15 +119,7 @@ export function buildOrderStatusEmail(
   const t = TEMPLATES[locale];
   const e = t.events[event];
   const number = orderNumber(order);
-
-  const rows: [string, string][] = [
-    [t.pickup, order.fromAddress ?? "—"],
-    [t.delivery, order.toAddress ?? "—"],
-    [t.deliveryTime, order.scheduledFor ? formatPragueDateTime(new Date(order.scheduledFor)) : t.deliveryAsap],
-    [t.price, priceValue(t, order.total, order.buyoutFee)],
-    ...(order.buyout ? [[t.buyout, t.buyoutValue(order.buyout.amount, order.buyout.orderRef)] as [string, string]] : []),
-    [t.payment, t.paymentLabel[order.paymentMethod] ?? order.paymentMethod],
-  ];
+  const rows = orderEmailRows(order, locale);
 
   const content: EmailContent = {
     locale,

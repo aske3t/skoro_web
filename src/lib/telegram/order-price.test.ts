@@ -15,7 +15,17 @@ import type { PlacedOrder } from "../orders/place-order";
 import { loadOrderView, type OrderView } from "../orders/status.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { CARD_SEPARATOR } from "./order-messages";
-import { formatPriceRequest, priceRequestKeyboard, reportPriceRequest } from "./order-price";
+import { FIXED_PRICE_DEAL } from "../orders/price-state";
+import {
+  formatCancelBeforeAgreement,
+  formatPriceAgreed,
+  formatPriceReminder,
+  formatPriceRequest,
+  priceRequestKeyboard,
+  reportCancelBeforeAgreement,
+  reportPriceReminder,
+  reportPriceRequest,
+} from "./order-price";
 
 const db = {} as AdminClient;
 const ORDER: PlacedOrder = {
@@ -78,17 +88,20 @@ describe("formatPriceRequest", () => {
 });
 
 describe("priceRequestKeyboard", () => {
-  it("links the photo and the video", () => {
-    expect(priceRequestKeyboard({ photo: "https://p", video: "https://v" })).toEqual({
-      inline_keyboard: [[{ text: "🖼 Фото", url: "https://p" }, { text: "🎥 Видео", url: "https://v" }]],
+  it("opens the order in the admin app and links the photo and the video", () => {
+    expect(priceRequestKeyboard({ open: "https://t.me/b/a?startapp=order_o1", photo: "https://p", video: "https://v" })).toEqual({
+      inline_keyboard: [
+        [{ text: "📝 Открыть заказ", url: "https://t.me/b/a?startapp=order_o1" }],
+        [{ text: "🖼 Фото", url: "https://p" }, { text: "🎥 Видео", url: "https://v" }],
+      ],
     });
-    expect(priceRequestKeyboard({ photo: null, video: "https://v" })).toEqual({
+    expect(priceRequestKeyboard({ open: null, photo: null, video: "https://v" })).toEqual({
       inline_keyboard: [[{ text: "🎥 Видео", url: "https://v" }]],
     });
   });
 
-  it("has no buttons without files", () => {
-    expect(priceRequestKeyboard({ photo: null, video: null })).toBeUndefined();
+  it("has no buttons without links", () => {
+    expect(priceRequestKeyboard({ open: null, photo: null, video: null })).toBeUndefined();
   });
 });
 
@@ -97,9 +110,11 @@ describe("reportPriceRequest", () => {
 
   it("sends one message per order to the admin chat with links to the files", async () => {
     vi.mocked(loadOrderView).mockResolvedValue(VIEW);
+    vi.stubEnv("TELEGRAM_BOT_USERNAME", "skoro_dev_bot");
+    vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "admin");
     vi.mocked(listOrderMedia).mockResolvedValue([
-      { kind: "photo", path: "c/p.jpg" },
-      { kind: "video", path: "c/v.mov" },
+      { kind: "photo", path: "c/p.jpg", size: 1 },
+      { kind: "video", path: "c/v.mov", size: 1 },
     ]);
     vi.mocked(mediaLink).mockImplementation(async (_db, path) => `https://signed/${path}`);
 
@@ -119,7 +134,10 @@ describe("reportPriceRequest", () => {
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
       reply_markup: {
-        inline_keyboard: [[{ text: "🖼 Фото", url: "https://signed/c/p.jpg" }, { text: "🎥 Видео", url: "https://signed/c/v.mov" }]],
+        inline_keyboard: [
+          [{ text: "📝 Открыть заказ", url: "https://t.me/skoro_dev_bot/admin?startapp=order_o1" }],
+          [{ text: "🖼 Фото", url: "https://signed/c/p.jpg" }, { text: "🎥 Видео", url: "https://signed/c/v.mov" }],
+        ],
       },
     });
   });
@@ -132,5 +150,53 @@ describe("reportPriceRequest", () => {
     });
     expect(await reportPriceRequest(db, "o1")).toBe("failed");
     expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("price messages to the admins", () => {
+  const VIEW = { ...ORDER, status: "new", total: null, priceDeal: FIXED_PRICE_DEAL } as OrderView;
+  const deal = (over: Partial<OrderView["priceDeal"]>) => ({ ...VIEW.priceDeal, ...over });
+
+  it("reminds once that the order waits for a price, with a link to it", async () => {
+    vi.stubEnv("TELEGRAM_BOT_USERNAME", "skoro_dev_bot");
+    vi.stubEnv("TELEGRAM_ADMIN_APP_NAME", "admin");
+    expect(formatPriceReminder(VIEW)).toBe(
+      "⏰ <b>Заказ №30 · Задача · Клиент &lt;А&gt; ждёт цену больше 30 минут</b>\nКлиент ждёт, курьеры заказ не видят.",
+    );
+    expect(await reportPriceReminder(db, VIEW, 5)).toBe("sent");
+    expect(vi.mocked(deliverOnce).mock.calls[0][1]).toEqual({ entity: "order", entityId: "o1", event: "price_reminder", channel: "telegram" });
+    expect(api.sendMessage).toHaveBeenCalledWith(
+      "-500",
+      formatPriceReminder(VIEW),
+      expect.objectContaining({
+        reply_markup: { inline_keyboard: [[{ text: "📝 Открыть заказ", url: "https://t.me/skoro_dev_bot/admin?startapp=order_o1" }]] },
+      }),
+    );
+  });
+
+  it("says who agreed the price", () => {
+    const agreed = { ...VIEW, total: 450, priceDeal: deal({ state: "agreed", confirmedBy: "client" }) };
+    expect(formatPriceAgreed(agreed, null)).toBe(
+      "✅ <b>Цена согласована: заказ №30 · Задача · Клиент &lt;А&gt;</b>\n450 Kč, подтвердил клиент. Заказ передан курьерам.",
+    );
+    const byAdmin = { ...agreed, total: 220.5, priceDeal: deal({ state: "agreed", confirmedBy: "admin" }) };
+    expect(formatPriceAgreed(byAdmin, "Анна <А>")).toContain("220,50 Kč, подтвердил(а) за клиента Анна &lt;А&gt;.");
+  });
+
+  it("reports a client who declined the price or cancelled before it", async () => {
+    const declined = { ...VIEW, priceDeal: deal({ state: "awaiting_confirmation", offered: 450 }) };
+    expect(formatCancelBeforeAgreement(declined)).toBe(
+      "❌ <b>Клиент отказался от цены 450 Kč</b>: заказ №30 · Задача · Клиент &lt;А&gt; отменён.",
+    );
+    const waiting = { ...VIEW, priceDeal: deal({ state: "awaiting_price" }) };
+    expect(formatCancelBeforeAgreement(waiting)).toBe("❌ <b>Клиент отменил заказ №30 · Задача · Клиент &lt;А&gt;</b>, пока ждал цену.");
+
+    expect(await reportCancelBeforeAgreement(db, declined)).toBe("sent");
+    expect(vi.mocked(deliverOnce).mock.calls[0][1]).toEqual({
+      entity: "order",
+      entityId: "o1",
+      event: "client_cancel_report",
+      channel: "telegram",
+    });
   });
 });

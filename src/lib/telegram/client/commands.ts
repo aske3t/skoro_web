@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Bot, type Context } from "grammy";
 import type { CancelCheck, ClientCancelResult } from "../../orders/client-cancel.ts";
 import type { ClientOptionSummary } from "../../orders/options.ts";
+import type { PriceDecisionResult } from "../../orders/price.ts";
 import type { RecentOrder } from "../../orders/queries.ts";
 import type { ClientContact, RedeemResult } from "../contacts.ts";
 import { parseInviteStart } from "../invite.ts";
@@ -11,6 +12,8 @@ import {
   formatRecentOrders,
   guestKeyboard,
   MENU,
+  priceDeclineKeyboard,
+  priceOfferKeyboard,
   recentOrdersKeyboard,
   TEXT,
 } from "./texts.ts";
@@ -37,8 +40,13 @@ export type ClientDeps = {
   listRecentOrders: (clientId: string) => Promise<RecentOrder[]>;
   checkCancel: (clientId: string, orderId: string) => Promise<CancelCheck | null>;
   cancelOrder: (clientId: string, orderId: string) => Promise<ClientCancelResult>;
-  /** Сообщение и письмо клиенту, правка карточки в группе, упоминание курьера. */
+  /** Сообщение и письмо клиенту, правка карточки в группе, упоминание курьера, админам — отказ от цены. */
   afterCancel: (orderId: string) => Promise<void>;
+  /** Договорная цена (ADR-0008 §6): `offerAt` — метка цены из кнопки. */
+  confirmPrice: (clientId: string, orderId: string, offerAt: number, telegramUserId: number) => Promise<PriceDecisionResult>;
+  declinePrice: (clientId: string, orderId: string, offerAt: number, telegramUserId: number) => Promise<PriceDecisionResult>;
+  /** Карточка в группу курьерам, письмо клиенту, админам — «цена согласована». */
+  afterPriceAgreed: (orderId: string) => Promise<void>;
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -202,6 +210,66 @@ export function registerClientCommands(bot: Bot, deps: ClientDeps): void {
       });
     } catch (error) {
       console.error("[telegram:client] cancel failed:", error instanceof Error ? error.message : error);
+      await answer(TEXT.unavailable, true);
+    }
+  });
+
+  // Договорная цена (ADR-0008 §6): «Подтвердить» / «Отказаться» под сообщением с ценой. Отказ отменяет
+  // заказ, поэтому сначала переспрашиваем — кнопками того же сообщения.
+  chat.callbackQuery(/^pc:([ynbd]):([^:]+):(\d{1,15})$/, async (ctx) => {
+    const [, step, orderId, stampText] = ctx.match;
+    const answer = (text?: string, alert = false) =>
+      ctx.answerCallbackQuery(text ? { text, show_alert: alert } : undefined).catch(() => {});
+    if (!UUID_RE.test(orderId)) return answer(TEXT.cancelNotFound, true);
+    const stamp = Number(stampText);
+
+    try {
+      const contact = await deps.findContact(ctx.from.id);
+      if (!contact) return answer(TEXT.notConnected, true);
+
+      if (step === "n" || step === "b") {
+        await answer();
+        const keyboard = step === "n" ? priceDeclineKeyboard(orderId, stamp) : priceOfferKeyboard(orderId, stamp);
+        await ctx.editMessageReplyMarkup({ reply_markup: keyboard });
+        return;
+      }
+
+      const decide = step === "y" ? deps.confirmPrice : deps.declinePrice;
+      const result = await decide(contact.clientId, orderId, stamp, ctx.from.id);
+      switch (result.code) {
+        case "not_found":
+          return answer(TEXT.cancelNotFound, true);
+        case "stale":
+          await answer(TEXT.priceStale, true);
+          await ctx.editMessageText(TEXT.priceStale);
+          return;
+        case "closed":
+          await answer(TEXT.priceClosed, true);
+          await ctx.editMessageText(TEXT.priceClosed);
+          return;
+        case "already_agreed":
+          await answer(TEXT.priceAlreadyAgreed(result.number), true);
+          if (result.price !== null) await ctx.editMessageText(TEXT.priceAgreed(result.number, result.price));
+          return;
+        case "ok":
+          break;
+      }
+
+      await answer();
+      if (step === "y") {
+        await ctx.editMessageText(TEXT.priceAgreed(result.number, result.price));
+        // Цена уже согласована: сбой карточки дошлёт обход, остальное только логируется.
+        await deps.afterPriceAgreed(orderId).catch((error: unknown) => {
+          console.error("[telegram:client] after price agreed failed:", error instanceof Error ? error.message : error);
+        });
+        return;
+      }
+      await ctx.editMessageText(TEXT.priceDeclined(result.number));
+      await deps.afterCancel(orderId).catch((error: unknown) => {
+        console.error("[telegram:client] after price declined failed:", error instanceof Error ? error.message : error);
+      });
+    } catch (error) {
+      console.error("[telegram:client] price decision failed:", error instanceof Error ? error.message : error);
       await answer(TEXT.unavailable, true);
     }
   });

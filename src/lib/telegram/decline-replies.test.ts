@@ -1,6 +1,7 @@
 import { Bot } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { describe, expect, it, vi } from "vitest";
+import { FIXED_PRICE_DEAL } from "../orders/price-state";
 import type { OrderView } from "../orders/status";
 import { registerDeclineReplies, type DeclineReplyDeps } from "./decline-replies";
 
@@ -36,6 +37,7 @@ const ORDER: OrderView = {
   tgChatId: -100,
   tgMessageId: 55,
   declines: [{ courierTgId: COURIER, courierName: "Иван", reason: "сломалась машина", createdAt: "2026-12-15T12:00:00Z" }],
+  priceDeal: FIXED_PRICE_DEAL,
 };
 const DECLINE = { id: "d1", orderId: "o1", courierTgId: COURIER, courierName: "Иван", reason: null };
 
