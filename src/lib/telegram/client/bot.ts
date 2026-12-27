@@ -10,6 +10,7 @@ import { TELEGRAM_CLIENT_OPTIONS } from "../api-config.ts";
 import { buildAppUrl } from "../app-url.ts";
 import { botApi } from "../bot-api.ts";
 import { afterClientCancel } from "../client-cancel-effects.ts";
+import { afterResponse } from "../after-response.ts";
 import { findClientContact, logoutContact, redeemInvite } from "../contacts.ts";
 import { afterPriceAgreed } from "../price-effects.ts";
 import { telegramErrorText } from "../telegram-errors.ts";
@@ -64,7 +65,13 @@ export function createClientBot(): Bot {
       }),
     declinePrice: (clientId, orderId, offerAt, telegramId) =>
       declinePrice(createAdminClient(), { orderId, offerAt, clientId, telegramId, now: new Date() }),
-    afterPriceAgreed: (orderId) => afterPriceAgreed(createAdminClient(), orderId, null),
+    // Карточка с файлами может идти дольше 10 секунд, которые grammY ждёт обработчик.
+    afterPriceAgreed: (orderId) =>
+      afterResponse(() =>
+        afterPriceAgreed(createAdminClient(), orderId, null).catch((error: unknown) => {
+          console.error("[telegram:client] after price agreed failed:", telegramErrorText(error));
+        }),
+      ),
   });
 
   // Без обработчика grammY при ошибке в хендлере останавливает polling, и бот «молчит».
