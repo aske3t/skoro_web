@@ -1,7 +1,7 @@
 import { InlineKeyboard, Keyboard } from "grammy";
 import { clientCancelRule } from "../../orders/client-cancel.ts";
 import { formatPragueDateTime } from "../../orders/prague-time.ts";
-import type { PriceState } from "../../orders/price-state.ts";
+import { formatCzk, type PriceState } from "../../orders/price-state.ts";
 import type { RecentOrder } from "../../orders/queries.ts";
 import type { ClientContact } from "../contacts.ts";
 
@@ -29,10 +29,6 @@ const PRICE_STATUS_LABEL: Partial<Record<PriceState, string>> = {
 
 const orderNumber = (number: number | null) => (number !== null ? ` №${number}` : "");
 
-/** Цена в кронах: «450», «220,50». */
-export function formatCzk(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(".", ",");
-}
 
 export const MENU = {
   howToConnect: "Как подключиться",

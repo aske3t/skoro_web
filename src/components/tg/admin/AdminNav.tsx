@@ -6,7 +6,7 @@ const PAGES = [
   { key: "leads", href: "/tg/admin/leads", label: "Заявки" },
 ] as const;
 
-export function AdminNav({ current }: { current: (typeof PAGES)[number]["key"] }) {
+export function AdminNav({ current }: { current?: (typeof PAGES)[number]["key"] }) {
   return (
     <nav aria-label="Разделы" className={`mb-4 flex gap-1 rounded-full p-1 ${cardClass}`}>
       {PAGES.map((page) => {

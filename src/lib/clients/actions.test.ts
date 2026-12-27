@@ -7,14 +7,20 @@ vi.mock("../supabase/admin.ts", () => ({ createAdminClient: vi.fn() }));
 vi.mock("./announce.ts", () => ({ announceNewClient: vi.fn(), refreshLead: vi.fn() }));
 vi.mock("../leads/ares.ts", () => ({ lookupIco: vi.fn() }));
 vi.mock("./invite.ts", () => ({ sendContactInvite: vi.fn() }));
+vi.mock("../telegram/order-price-client.ts", () => ({ notifyClientAboutPrice: vi.fn() }));
+vi.mock("../telegram/price-effects.ts", () => ({ afterPriceAgreed: vi.fn() }));
+vi.mock("../telegram/order-notify.ts", () => ({ notifyClientAboutOrder: vi.fn() }));
 // Вне запроса Next `after` недоступен: в тесте работа «после ответа» выполняется сразу.
 vi.mock("next/server", () => ({ after: (work: () => unknown) => work() }));
 
 import { lookupIco } from "../leads/ares";
 import type { LeadNoteField, ManualStage } from "../leads/stages";
 import { createAdminClient } from "../supabase/admin";
+import { notifyClientAboutPrice } from "../telegram/order-price-client";
+import { afterPriceAgreed } from "../telegram/price-effects";
 import * as actions from "./actions";
 import { announceNewClient, refreshLead } from "./announce";
+import * as orderActions from "./order-actions";
 import { sendContactInvite } from "./invite";
 
 const SERVICE_TOKEN = "654321:service-test-token";
@@ -62,10 +68,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Перебираются все экспорты файла: новый action без проверки админа уронит этот тест сам,
-// дописывать его для каждого action не нужно (ADR-0007 §2).
+// Перебираются все экспорты файлов с actions админки: новый action без проверки админа уронит этот
+// тест сам, дописывать его для каждого action не нужно (ADR-0007 §2).
 describe("access to every admin action", () => {
-  const all = Object.entries(actions) as [string, (...args: unknown[]) => Promise<unknown>][];
+  const all = [...Object.entries(actions), ...Object.entries(orderActions)] as [string, (...args: unknown[]) => Promise<unknown>][];
   const outsiders: [who: string, initData: () => unknown, code: string][] = [
     ["no initData", () => undefined, "unauthorized"],
     ["empty initData", () => "", "unauthorized"],
@@ -88,8 +94,14 @@ describe("access to every admin action", () => {
       expect(lookupIco).not.toHaveBeenCalled();
       expect(announceNewClient).not.toHaveBeenCalled();
       expect(sendContactInvite).not.toHaveBeenCalled();
+      expect(notifyClientAboutPrice).not.toHaveBeenCalled();
+      expect(afterPriceAgreed).not.toHaveBeenCalled();
     },
   );
+
+  it("covers the order page actions too", () => {
+    expect(all.map(([name]) => name)).toEqual(expect.arrayContaining(["loadOrder", "setOrderPrice", "confirmOrderPrice", "cancelOrderBeforePrice"]));
+  });
 });
 
 describe("openAdmin", () => {
@@ -105,6 +117,13 @@ describe("openAdmin", () => {
   it("leads to the lead card; the card page checks the lead itself", async () => {
     const queries = useDb([]);
     expect(await actions.openAdmin(withLead(`lead_${LEAD_ID.toUpperCase()}`))).toEqual({ status: "ok", to: "lead", leadId: LEAD_ID });
+    expect(queries).toEqual([]);
+  });
+
+  it("leads to the order from «Открыть заказ» (ADR-0008 §6)", async () => {
+    const queries = useDb([]);
+    expect(await actions.openAdmin(withLead(`order_${CLIENT_ID}`))).toEqual({ status: "ok", to: "order", orderId: CLIENT_ID });
+    expect(await actions.openAdmin(withLead("order_1"))).toEqual({ status: "ok", to: "clients" });
     expect(queries).toEqual([]);
   });
 });

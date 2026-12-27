@@ -54,3 +54,8 @@ export function offerStamp(setAt: string | null): number | null {
   const ms = Date.parse(setAt);
   return Number.isFinite(ms) ? ms : null;
 }
+
+/** Цена в кронах: «450», «220,50». */
+export function formatCzk(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(".", ",");
+}

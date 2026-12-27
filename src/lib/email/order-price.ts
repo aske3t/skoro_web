@@ -1,3 +1,4 @@
+import { formatCzk } from "../orders/price-state.ts";
 import type { EmailLocale } from "./lead-taken.ts";
 import { renderEmailHtml, renderEmailText, type EmailContent } from "./layout.ts";
 import { orderEmailFrame, orderEmailRows, type OrderStatusEmailInput } from "./order-status.ts";
@@ -38,8 +39,6 @@ const TEMPLATES = {
   },
 } satisfies Record<EmailLocale, unknown>;
 
-/** Cena в письме: «450», «220,50». */
-const czk = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(2).replace(".", ","));
 
 export function buildOrderPriceEmail(
   order: OrderStatusEmailInput,
@@ -61,7 +60,7 @@ export function buildOrderPriceEmail(
     badge: e.badge,
     heading: frame.heading,
     greeting: frame.greeting,
-    body: e.body(frame.number, czk(offer.price)),
+    body: e.body(frame.number, formatCzk(offer.price)),
     summaryTitle: frame.summaryTitle,
     rows,
     supportLabel: frame.supportLabel,

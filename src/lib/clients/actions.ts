@@ -37,7 +37,7 @@ import {
   serviceEditView,
   serviceErrorCode,
 } from "./service.ts";
-import { isUuid, parseLeadStart } from "./start-param.ts";
+import { isUuid, parseLeadStart, parseOrderStart } from "./start-param.ts";
 import type {
   ClientCardData,
   ClientListItem,
@@ -53,16 +53,22 @@ import { withAdmin, type AdminError } from "./with-admin.ts";
 // Server Actions админки клиентов (ADR-0007 §2). Каждый доступен любому запросу из интернета,
 // поэтому каждый — целиком внутри withAdmin. Тест перебирает все экспорты этого файла.
 
-export type OpenAdminState = { status: "ok"; to: "clients" } | { status: "ok"; to: "lead"; leadId: string } | AdminError;
+export type OpenAdminState =
+  | { status: "ok"; to: "clients" }
+  | { status: "ok"; to: "lead"; leadId: string }
+  | { status: "ok"; to: "order"; orderId: string }
+  | AdminError;
 
 /**
- * Точка входа: список клиентов или, по кнопке «Открыть заявку» в группе, — карточка заявки.
- * Есть ли такая заявка, проверит её страница.
+ * Точка входа: список клиентов или, по кнопке «Открыть заявку» в группе, — карточка заявки,
+ * по «Открыть заказ» в чате админов — заказ (ADR-0008 §6). Есть ли такая запись, проверит её страница.
  */
 export async function openAdmin(initData: string): Promise<OpenAdminState> {
   return withAdmin<Exclude<OpenAdminState, AdminError>>(initData, "open admin", async (_db, admin) => {
     const leadId = parseLeadStart(admin.startParam);
-    return leadId ? { status: "ok", to: "lead", leadId } : { status: "ok", to: "clients" };
+    if (leadId) return { status: "ok", to: "lead", leadId };
+    const orderId = parseOrderStart(admin.startParam);
+    return orderId ? { status: "ok", to: "order", orderId } : { status: "ok", to: "clients" };
   });
 }
 

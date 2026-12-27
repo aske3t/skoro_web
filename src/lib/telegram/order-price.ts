@@ -3,10 +3,10 @@ import { escapeHtml } from "../html.ts";
 import { deliverOnce, type DeliveryResult } from "../notifications/deliver.ts";
 import { listOrderMedia, mediaLink } from "../orders/media.ts";
 import type { PlacedOrder } from "../orders/place-order.ts";
+import { formatCzk } from "../orders/price-state.ts";
 import { loadOrderView, type OrderView } from "../orders/status.ts";
 import type { AdminClient } from "../supabase/admin.ts";
 import { orderAdminLink } from "./admin-app-link.ts";
-import { formatCzk } from "./client/texts.ts";
 import { sendToAdmins } from "./order-admin.ts";
 import { CARD_SEPARATOR, clip, paymentLabel } from "./order-messages.ts";
 
